@@ -1,0 +1,26 @@
+rules_version = '2';
+// KAIROS on Firebase (Spark plan). Only people with a KAIROS account can read or change data.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() { return request.auth != null; }
+    function member() { return signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid)); }
+    function admin() { return member() && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.admin == true; }
+    function firstRun() { return !exists(/databases/$(db)/documents/public/setup); }
+
+    // Sign-in names for the dropdown, and the "already set up" flag. Readable before sign-in.
+    match /public/names { allow read: if true; allow write: if admin() || (signedIn() && firstRun()); }
+    match /public/setup { allow read: if true; allow create: if signedIn() && firstRun(); }
+
+    // Who may use KAIROS. The first admin makes their own record on first run; after that only an admin adds people.
+    match /users/{uid} {
+      allow read: if member() || (signedIn() && request.auth.uid == uid);
+      allow create: if admin() || (signedIn() && firstRun() && request.auth.uid == uid && request.resource.data.admin == true);
+      allow update, delete: if admin();
+    }
+
+    // KAIROS data, its version counter, and small attached files: members only.
+    match /kd/{id} { allow read, write: if member(); }
+    match /sys/{id} { allow read, write: if member(); }
+    match /files/{id} { allow read, write: if member(); }
+  }
+}
