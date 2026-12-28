@@ -16729,6 +16729,74 @@ call = (function (orig) { return function (fn) {
   } catch (e) {}
   return orig.apply(this, a); }; })(call);
 
+/* v116 slips (proposal): the first look (Verdana, PR no. upper right) with a middle part added. */
+function k5Next(p) {
+  var m = String(p.Mode || ''), steps =
+    /SVP/.test(m) ? [['RFQ', 'sent to suppliers / PhilGEPS'], ['Canvass', 'quotations evaluated'], ['NOA and PO / JO', 'for approval'], ['BUR / CAF', 'prepared by your office']] :
+    /PS-DBM/.test(m) ? [['APR', 'prepared and sent to PS-DBM'], ['PS-DBM', 'confirms availability'], ['Delivery', 'by PS-DBM'], ['BUR / CAF', 'prepared by your office']] :
+    /Lease/.test(m) ? [['BAC', 'presented through the SBAC'], ['RFQ / canvass', 'venue offers evaluated'], ['NOA and contract', 'for approval'], ['BUR / CAF', 'prepared by your office']] :
+    [['Evaluation', 'by the Procurement Unit'], ['Award', 'NOA and PO / JO'], ['Approval', 'by the approving authority'], ['BUR / CAF', 'prepared by your office']];
+  return '<div class="sc">WHAT HAPPENS NEXT · ' + esc(p.Mode || '') + '</div><div class="k5nx">' + steps.map(function (s, i) { return '<div><b>' + (i + 1) + ' · ' + esc(s[0]) + '</b><small>' + esc(s[1]) + '</small></div>'; }).join('') + '</div>';
+}
+function k5Contact(p) { var u = (S.users || []).filter(function (x) { return x.name === p.Processor; })[0] || {};
+  return '<div class="k5ct"><span>Your processor</span><b>' + esc(p.Processor || '—') + '</b>' + (u.email ? ' · ' + esc(u.email) : ' · [procurement email]') + (u.mobile ? ' · ' + esc(u.mobile) : '') + '</div>'; }
+ackSlip = function (d) {
+  var p = d.pr;
+  return '<div class="slip"><div class="k5">' + k5Head('ACKNOWLEDGEMENT SLIP', 'Accepted for procurement', false, 'PR NO.', p.PR_No, Number(p.Round) > 1 ? 'ROUND ' + esc(p.Round) : '') +
+    k5Facts(p, [['Processor', esc(p.Processor)], ['Acknowledged', fmtDT(p.Assessed_At)], ['Status', 'Accepted'], ['Round', esc(p.Round || 1)]]) +
+    '<div class="k5ok">Your PR is complete and has been accepted for procurement.</div>' +
+    k5Next(p) + k5Contact(p) +
+    k5Qr(p, 'Point your phone camera at the code anytime to see where your PR is.') +
+    '<div class="sg"><div>Released by (Receiving Personnel)</div><div>Received by (End-user representative) · Date</div></div>' + k5By('KEEP THIS SLIP') + '</div></div>';
+};
+rtsSlip = function (d, preview) {
+  var p = d.pr, round = Number(p.Round);
+  var miss = (d.checklist || []).filter(function (c) { return c.result === 'Missing'; });
+  var fnd = (d.findings || []).filter(function (f) { return f.round === round; });
+  var ev = lastEv(d, 'Return acknowledged');
+  return '<div class="slip">' + (preview ? '<span class="wm">' + preview + '</span>' : '') + '<div class="k5">' + k5Head('RETURN TO SENDER (RTS) SLIP', 'Returned · Round ' + esc(p.Round || 1), true, 'PR NO.', p.PR_No) +
+    k5Facts(p, [['Processor', esc(p.Processor)], ['RTS date', fmtDT(ev ? ev.at : p.Assessed_At)], ['Returned by', esc((ev && ev.by) || '')], ['Round', esc(p.Round || 1)]]) +
+    '<div class="k5bad">' + (miss.length + fnd.length) + ' item' + (miss.length + fnd.length === 1 ? '' : 's') + ' to correct before resubmitting.</div>' +
+    '<div class="sc">MISSING AT RECEIVING</div><table><tr><th style="width:26px">No.</th><th>Document</th></tr>' + (miss.length ? miss.map(function (c, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(c.document) + '</td></tr>'; }).join('') : '<tr><td class="n">–</td><td>None</td></tr>') + '</table>' +
+    '<div class="sc">FINDINGS OF THE PROCESSOR</div><table><tr><th style="width:26px">No.</th><th style="width:27%">Document / Item</th><th style="width:30%">Finding / Issue</th><th>Required correction</th></tr>' +
+    (fnd.length ? fnd.map(function (f, i) { return '<tr><td class="n">' + (i + 1) + '</td><td>' + esc(f.doc) + '</td><td>' + esc(f.issue) + '</td><td>' + esc(f.note || 'Correct and attach the compliant document.') + '</td></tr>'; }).join('') : '<tr><td class="n">–</td><td colspan="3">None</td></tr>') + '</table>' +
+    '<div class="kmsg r"><b>What to do:</b> correct all items above, then resubmit the PR to the Receiving desk. An unchanged PR keeps its number; a changed PR gets a new one.</div>' + k5Contact(p) +
+    k5Qr(p, 'The status page shows this return and updates once you resubmit.') +
+    '<div class="sg"><div>Returned by (Receiving Personnel)</div><div>Received by (End-user representative) · Date</div></div>' + k5By('KEEP THIS SLIP') + '</div></div>';
+};
+(function () { var c = document.createElement('style'); c.textContent =
+  '.k5 .k5ok{text-align:center;font-weight:bold;color:#1E7A48;margin:10px 0 6px;font-size:11.5px}.k5 .k5bad{text-align:center;font-weight:bold;color:#C62828;margin:10px 0 2px;font-size:11.5px}' +
+  '.k5 .k5nx{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 8px}.k5 .k5nx div{border:1px solid #C9D3E0;border-radius:4px;padding:5px 7px;background:#F7F9FC}.k5 .k5nx b{display:block;font-size:10.5px;color:#13305C}.k5 .k5nx small{font-size:9.5px;color:#5E6A7A}' +
+  '.k5 .k5ct{border:1px solid #C9D3E0;border-radius:4px;padding:5px 8px;margin:6px 0 8px;font-size:10.5px}.k5 .k5ct span{display:inline-block;font-size:9.5px;font-weight:bold;color:#1F4FD8;letter-spacing:.04em;text-transform:uppercase;margin-right:8px}';
+  document.head.appendChild(c); })();
+
+/* ============ v123: completion confirmation (approved 28 Dec) — after an official Save that completes a milestone,
+   a confirmation shows: ✓ <step> completed · saved date/time · key fact · Close / Go to the next step ▶.
+   Runs before "Route it now?" (that dialog waits while this one is open). ============ */
+function k40Done(d) { var m = {}; ((d && d.ms) || []).forEach(function (x) { m[x.id] = !!x.done; }); return m; }
+function k40Show(r, id) {
+  var ms = (r && r.ms) || [], i = -1; ms.forEach(function (x, k) { if (x.id === id) i = k; }); if (i < 0) return;
+  var x = ms[i], nx = null, n = 0;
+  ms.forEach(function (y, k) { if (y.applicable !== false) { if (k <= i) n++; if (k > i && !nx && !y.done && y.applicable !== false) nx = y; } });
+  var rows = [['Saved', typeof fmtDT === 'function' ? fmtDT(x.doneAt || new Date()) : String(x.doneAt || '')]];
+  if (x.docNo) rows.push(['Number', esc(x.docNo)]);
+  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows,
+        ok: nx ? 'Go to the next step: ' + nx.name + ' ▶' : 'Close', cancel: nx ? 'Close' : false })
+    .then(function (y) { if (!y || !nx) return;
+      setTimeout(function () { if (document.querySelector('.kd-ov')) return;   // "Route it now?" came up: that comes first
+        try { kClose(); kOpenStep('assess', nx.id); } catch (e) {} }, 700); });
+}
+call = (function (orig) { return function (fn) {
+  var args = Array.prototype.slice.call(arguments, 1), ids = null;
+  if (fn === 'saveSteps' && Array.isArray(args[2])) ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
+  else if (fn === 'saveMilestone') ids = [args[2]];
+  else if (fn === 'saveSpaf') ids = ['spaf'];
+  var before = ids ? k40Done((S.det || {}).assess) : null, pr = orig.apply(this, arguments);
+  if (!ids || !ids.length) return pr;
+  return pr.then(function (r) { try { var after = k40Done(r), id = ids.filter(function (k) { return after[k] && !before[k]; }).pop();
+      if (id) setTimeout(function () { k40Show(r, id); }, 300); } catch (e) { console.log('confirm', e); } return r; });
+}; })(call);
+
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
 (function () {
