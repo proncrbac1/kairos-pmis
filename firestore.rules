@@ -8,8 +8,8 @@ service cloud.firestore {
     function firstRun() { return !exists(/databases/$(db)/documents/public/setup); }
 
     // Sign-in names for the dropdown, and the "already set up" flag. Readable before sign-in.
-    match /public/names { allow read: if true; allow write: if admin() || (signedIn() && firstRun()); }
-    match /public/setup { allow read: if true; allow create: if signedIn() && firstRun(); }
+    match /public/names { allow get: if true; allow write: if admin() || (signedIn() && firstRun()); }
+    match /public/setup { allow get: if true; allow create: if signedIn() && firstRun(); }
 
     // Who may use KAIROS. The first admin makes their own record on first run; after that only an admin adds people.
     match /users/{uid} {
@@ -17,6 +17,9 @@ service cloud.firestore {
       allow create: if admin() || (signedIn() && firstRun() && request.auth.uid == uid && request.resource.data.admin == true);
       allow update, delete: if admin();
     }
+
+    // QR status pages: one per PR token, readable by anyone who has the QR (no listing).
+    match /pub/{t} { allow get: if true; allow write: if member(); }
 
     // KAIROS data, its version counter, and small attached files: members only.
     match /kd/{id} { allow read, write: if member(); }
