@@ -58,8 +58,8 @@ function kfbSha256(str) {
     publicNames: function () { return db.collection('public').doc('names').get().then(function (d) { return d.exists ? (d.data().names || []) : []; }); },
     isSetup: function () { return db.collection('public').doc('setup').get().then(function (d) { return d.exists; }); },
     loadAll: function () { return Promise.all([KD.get(), META.get()]).then(function (r) { return { docs: assemble(r[0].docs), v: r[1].exists ? (r[1].data().v || 0) : 0 }; }); },
-    commit: function (baseV, changes, files, names, pubs) {
-      var adds = (files || []).filter(function (f) { return !f.del; }), dels = (files || []).filter(function (f) { return f.del; });
+    commit: function (baseV, changes, files, names, pubs, mails) {
+      var adds = (files || []).filter(function (f) { return !f.del; }).concat([].concat.apply([], (mails || []).map(function (m) { return m.atts; }))), dels = (files || []).filter(function (f) { return f.del; });
       // new files first (their own documents, in pieces), then the versioned save
       return adds.reduce(function (p, f) { return p.then(function () { return putFile(f); }); }, Promise.resolve()).then(function () {
         return db.runTransaction(function (tx) {
@@ -67,6 +67,8 @@ function kfbSha256(str) {
             var v = m.exists ? (m.data().v || 0) : 0; if (v !== baseV) { var e = new Error('conflict'); e.conflict = true; throw e; }
             var keys = Object.keys(changes); keys.forEach(function (k) { put(tx, k, changes[k]); });
             if (names) tx.set(db.collection('public').doc('names'), { names: names });
+            (mails || []).forEach(function (m) { tx.set(db.collection('mq').doc(m.id), { to: m.to, cc: m.cc, bcc: m.bcc, subject: m.subject, body: m.body, name: m.name, replyTo: m.replyTo,
+              att: JSON.stringify(m.atts.map(function (a) { return { id: a.id, name: a.blob.n }; })), at: firebase.firestore.FieldValue.serverTimestamp() }); });
             var log = (m.exists && m.data().log) || []; log = log.concat([{ v: v + 1, k: keys }]).slice(-60);
             tx.set(META, { v: v + 1, log: log, at: firebase.firestore.FieldValue.serverTimestamp() });
             return v + 1;
@@ -81,6 +83,7 @@ function kfbSha256(str) {
       for (var i = 1; i < (x.n || 1); i++) ps.push(db.collection('files').doc(id + '#' + i).get());
       return Promise.all(ps).then(function (rs) { return { name: x.name, mime: x.mime, data: (x.d || '') + rs.map(function (r) { return (r.data() || {}).d || ''; }).join('') }; }); }); },
     getPub: function (t) { return db.collection('pub').doc(t).get().then(function (d) { return d.exists ? d.data().html : null; }); },
+    queuePin: function (email, pass, name, admin) { return db.collection('pinq').add({ email: email, pass: pass, name: name, admin: !!admin, at: firebase.firestore.FieldValue.serverTimestamp() }); },
     getSys: function (k) { return db.collection('sys').doc(k).get().then(function (d) { return d.exists ? d.data() : null; }); },
     fetchSince: function (v) {
       var me = this;
@@ -100,7 +103,7 @@ function kfbSha256(str) {
       if (isSelf) return this.updatePassword(pass).then(function () { return {}; });
       var a = secondary();
       return a.createUserWithEmailAndPassword(email, pass).then(function (c) { var uid = c.user.uid; return a.signOut().then(function () { return db.collection('users').doc(uid).set({ name: name, admin: !!admin }); }).then(function () { return {}; }); },
-        function (e) { if (e && e.code === 'auth/email-already-in-use') return { note: name + ' already has a sign-in. A new PIN for someone else is set in the Firebase console (Authentication).' }; throw e; });
+        function (e) { if (e && e.code === 'auth/email-already-in-use') return { exists: true }; throw e; });
     },
     setup: function (name, pass, docs, people) {
       // first run: the admin's sign-in, then the data, then the other sign-ins (demo PINs)
@@ -203,8 +206,14 @@ function kfbSha256(str) {
   var ScriptApp = { getService: function () { return { getUrl: function () { return location.origin + location.pathname; } }; }, getProjectTriggers: function () { return []; }, deleteTrigger: function () {},
     newTrigger: function () { var t = { timeBased: function () { return t; }, everyDays: function () { return t; }, atHour: function () { return t; }, everyHours: function () { return t; }, create: function () { return t; } }; return t; } };
   var HtmlService = { createHtmlOutput: function (h) { return { setXFrameOptionsMode: function () { return this; }, getContent: function () { return h; } }; }, XFrameOptionsMode: {} };
-  var NOT_YET = 'Sending email from KAIROS is not available in the Firebase version yet. Use Copy to Gmail.';
-  var MailApp = { getRemainingDailyQuota: function () { return 0; }, sendEmail: function () { throw new Error(NOT_YET); } };
+  /* Email: queued with the save; the KAIROS Firebase Bridge sends it from proncrbac1 within about a minute. */
+  var MAILQ = [], MAILQUOTA = 100;
+  var MailApp = { getRemainingDailyQuota: function () { return MAILQUOTA; },
+    sendEmail: function (o) { if (typeof o === 'string') o = { to: arguments[0], subject: arguments[1], body: arguments[2] };
+      if (MAILQUOTA < 1) throw new Error('The daily email limit is used up. Use "Copy to Gmail".');
+      var atts = (o.attachments || []).map(function (b) { return { id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), blob: b }; });
+      MAILQ.push({ id: 'q' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), to: String(o.to || ''), cc: String(o.cc || ''), bcc: String(o.bcc || ''), subject: String(o.subject || ''), body: String(o.body || ''), name: String(o.name || ''), replyTo: String(o.replyTo || ''), atts: atts });
+      MAILQUOTA--; } };
   var GmailApp = MailApp;
   /* Files: kept in Firestore (in pieces) by the store; folders are simulated with an index kept in the properties. */
   var FILES = {}, FILEQ = [];
@@ -4390,6 +4399,12 @@ function kfbTrackHtml_(code) { return trackPage_(code); }
 function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').trim();
   if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) throw new Error('Paste the web app address that ends with /exec.');
   PropertiesService.getScriptProperties().setProperty('kfb_bridge', url); return { bridge: url }; }
+/* PDFs for emails are drawn in the browser before the call; the server takes them from that list. */
+htmlPdf_ = function (name, html, landscape) { var b = KFB_PDFC(String(html || '')); if (!b) throw new Error('The document could not be prepared.'); return Utilities.newBlob(Utilities.base64Decode(b), 'application/pdf', name + '.pdf'); };
+rfqPdf_ = function (name, html) { return htmlPdf_(name, html); };
+/* The nightly backup runs in the KAIROS Firebase Bridge (2 AM). */
+backupNow = function () { return 'The nightly backup runs in the KAIROS Firebase Bridge. See More ▾ › Data and backup.'; };
+installNightlyBackup = function (token) { authAdmin_(token); return 'The nightly backup is on (2 AM), in the KAIROS Firebase Bridge. See More ▾ › Data and backup.'; };
 
 
     return {isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_};
@@ -4437,6 +4452,7 @@ function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').
   /* ---------------- running a call: run the rules, then commit what changed ---------------- */
   var QUEUE = Promise.resolve(), LOADED = null, BUSY = false, PENDING = false;
   function load() {
+    STORE.getSys('mail').then(function (m) { if (m && m.quota != null) MAILQUOTA = Number(m.quota); }).catch(function () {});
     return STORE.loadAll().then(function (r) { CUR = {}; CURP = {}; setDocs(r.docs); V = r.v; rebuild(); bumpPulse(); watch();
       if (ME && rolesOf(ME.name).indexOf('Admin') >= 0 && PROPS.kfb_pub_done !== '1') return rebuildPubs().catch(function (e) { console.warn('pubs', e); }); });
   }
@@ -4447,13 +4463,13 @@ function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').
     return QUEUE;
   }
   function runOnce(fn, args) {
-    DIRTY = {}; PROPS_DIRTY = false; FILEQ = [];
+    DIRTY = {}; PROPS_DIRTY = false; FILEQ = []; MAILQ = [];
     var res, err;
     try { if (SRV.rcReset_) SRV.rcReset_(); if (typeof args[0] === 'string') ensureSession(args[0]); var out = SRV[fn].apply(null, args); res = out === undefined ? null : JSON.parse(JSON.stringify(out)); } catch (e) { err = e; }
     var keys = Object.keys(DIRTY); if (PROPS_DIRTY) keys.push('g:_props'); DIRTY = null;
     var changes = {}, n = 0;
     keys.forEach(function (k) { var j = docJson(k); if (j !== CUR[k]) { changes[k] = j; n++; } });
-    return { res: res, err: err, changes: changes, n: n, files: FILEQ.slice(), pubs: n ? pubsFor(Object.keys(changes)) : {} };
+    return { res: res, err: err, changes: changes, n: n, files: FILEQ.slice(), mails: MAILQ.slice(), pubs: n ? pubsFor(Object.keys(changes)) : {} };
   }
   function exec(fn, args) {
     if (!SRV[fn]) return Promise.reject(new Error('Not available in this version: ' + fn));
@@ -4461,8 +4477,8 @@ function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').
     function attempt() {
       BUSY = true;
       var r = runOnce(fn, args);
-      if (!r.n && !r.files.length) { BUSY = false; if (r.err) throw r.err; return r.res; }
-      return STORE.commit(V, r.changes, r.files, adminNames(r.changes), r.pubs).then(function (nv) {
+      if (!r.n && !r.files.length && !r.mails.length) { BUSY = false; if (r.err) throw r.err; return r.res; }
+      return STORE.commit(V, r.changes, r.files, adminNames(r.changes), r.pubs, r.mails).then(function (nv) {
         setDocs(r.changes); V = nv; bumpPulse(); BUSY = false;
         if (PENDING) { PENDING = false; catchUp(); }
         if (r.err) throw r.err; return r.res;
@@ -4506,13 +4522,17 @@ function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').
       return exec('resetPin', args).then(function (r) {
         var name = typeof a === 'object' && a ? (a.name || a.Name) : a, pin = typeof a === 'object' && a ? (a.pin || a.PIN) : b;
         if (!name || !pin) return r;
-        return STORE.provision(emailOf(name), pw(pin), name, rolesOf(name).indexOf('Admin') >= 0, ME && ME.name === name).then(function (p) { if (r && typeof r === 'object' && p && p.note) r.kfbNote = p.note; return r; });
+        return STORE.provision(emailOf(name), pw(pin), name, rolesOf(name).indexOf('Admin') >= 0, ME && ME.name === name).then(function (p) {
+          if (p && p.exists) return STORE.queuePin(emailOf(name), pw(pin), name, rolesOf(name).indexOf('Admin') >= 0).then(function () { return r; });
+          return r; });
       });
     },
     changeMyPin: function (token, oldPin, newPin) { return exec('changeMyPin', [token, oldPin, newPin]).then(function (r) { return STORE.updatePassword(pw(newPin)).then(function () { return r; }); }); },
     savePrPdf: function (token, prNo, name, html) { return LOADED.then(function () { return makePdf(html, false); }).then(function (b64) { return exec('kfbSavePrPdf', [token, prNo, name, b64]); }); },
     makeRfqPdf: function (token, prNo, html) { return LOADED.then(function () { return exec('kfbRfqName', [token, prNo]); }).then(function (no) { return makePdf(html, false).then(function (b64) { return { name: no + '.pdf', data: b64 }; }); }); },
     getTechSpecs: function (token, prNo) { return LOADED.then(function () { return exec('kfbTechFile', [token, prNo]); }).then(function (f) { return STORE.getFile(f.id).then(function (x) { if (!x) throw new Error('The technical specifications file was not found.'); return { name: f.name, mime: x.mime, data: x.data }; }); }); },
+    sendRfqEmail: function (token, prNo, m) { return prepMail(token, prNo, m, true).then(function () { return exec('sendRfqEmail', [token, prNo, m]); }).then(clearPrep, function (e) { clearPrep(); throw e; }); },
+    sendTransmittal: function (token, prNo, m) { return prepMail(token, prNo, m, !!(m && m.tech)).then(function () { return exec('sendTransmittal', [token, prNo, m]); }).then(clearPrep, function (e) { clearPrep(); throw e; }); },
     kfbRebuildPubs: function () { return LOADED.then(rebuildPubs); },
     kfbDataInfo: function () { return LOADED.then(function () { return STORE.getSys('backup'); }).then(function (b) { var ix = fidx(), n = 0, sz = 0; Object.keys(ix).forEach(function (k) { n++; sz += ix[k].s || 0; });
       return { backup: b, files: n, bytes: sz, bridge: PROPS.kfb_bridge || '', prs: Object.keys(CURP).filter(function (k) { return k.indexOf('p:') === 0; }).length }; }); },
@@ -4529,6 +4549,18 @@ function kfbSetBridge_(token, url) { authAdmin_(token); url = String(url || '').
         .from(box).outputPdf('datauristring').then(function (u) { box.remove(); return String(u).split(',')[1]; }, function (e) { box.remove(); throw e; });
     });
   }
+  /* Before an email: PDFs of the pages are drawn in the browser, and the kept files it attaches are fetched. */
+  var PDFC = {};
+  function clearPrep(x) { PDFC = {}; return x; }
+  function loadFile(id) { if (FILES[id]) return Promise.resolve(); return STORE.getFile(id).then(function (x) { if (!x) return; var bin = atob(x.data), b = new Array(bin.length); for (var i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i); FILES[id] = new Blob_(b, x.mime, x.name); }); }
+  function prepMail(token, prNo, m, tech) {
+    m = m || {}; var htmls = []; if (m.html) htmls.push(m.html); (Array.isArray(m.docs) ? m.docs : []).forEach(function (d) { if (d && d.html) htmls.push(d.html); });
+    return LOADED.then(function () { return MAILQUOTA; }).then(function () { return htmls.reduce(function (p, h) { return p.then(function () { return makePdf(h, false).then(function (b) { PDFC[h] = b; }); }); }, Promise.resolve()); })
+      .then(function () { if (!tech) return; return exec('kfbTechFile', [token, prNo]).then(function (f) { return loadFile(f.id); }, function () {}); })
+      .then(function () { var ix = fidx(), want = (Array.isArray(m.prFiles) ? m.prFiles : []).map(String);
+        return Promise.all(Object.keys(ix).filter(function (id) { return /\/[^/]+$/.test(ix[id].p) && ix[id].p.split('/').pop() === String(prNo) && want.indexOf(ix[id].n) >= 0; }).map(loadFile)); });
+  }
+  window.KFB_PDFC = function (h) { return PDFC[h]; };
   /* Opening a kept file: links and window.open calls that point to #kfbfile=<id>. */
   function openFile(id, win) {
     win = win || window.open('', '_blank'); if (win) try { win.document.write('<p style="font-family:Calibri,sans-serif;padding:30px;color:#56606e">Opening the file…</p>'); } catch (e) {}

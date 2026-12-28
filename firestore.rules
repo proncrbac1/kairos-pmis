@@ -25,5 +25,9 @@ service cloud.firestore {
     match /kd/{id} { allow read, write: if member(); }
     match /sys/{id} { allow read, write: if member(); }
     match /files/{id} { allow read, write: if member(); }
+
+    // Outgoing email and PIN changes, picked up by the KAIROS Firebase Bridge (proncrbac1) within a minute.
+    match /mq/{id} { allow create: if member(); }
+    match /pinq/{id} { allow create: if admin(); }
   }
 }
