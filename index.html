@@ -16641,6 +16641,33 @@ document.addEventListener('click', function (e) { var t = e.target; if (!t.close
   var f = t.closest('[data-v90hxf]'); if (f) { var w = f.parentNode, m = w.querySelector('.v90pm'); if (m) { m.remove(); return; } var tp = t.closest('.v90hx').querySelector('#v90hxwho'); w.insertAdjacentHTML('beforeend', '<div class="v90pm v90pmr">' + (tp ? tp.innerHTML : '') + '</div>'); return; }
   var wb = t.closest('[data-v90hxw]'); if (wb) { S.v90hWho = wb.dataset.v90hxw; kRecDraw(view); } }, true);
 
+/* v116 · Keep the cursor's place when a window redraws itself (Tab to the next field, ticks stay focused).
+   Many windows redraw after each change; without this the cursor jumped back to the start of the window. */
+(function () {
+  var pend = null, FOC = 'input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled]),button:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
+  function keyOf(el) {
+    if (!el || !el.closest || !el.closest('.kwin')) return null;
+    if (el.id) return '#' + CSS.escape(el.id);
+    for (var i = 0; i < el.attributes.length; i++) { var a = el.attributes[i]; if (/^data-/.test(a.name) && a.name !== 'data-tdy' && a.value !== '') return el.tagName.toLowerCase() + '[' + a.name + '="' + CSS.escape(a.value) + '"]'; }
+    if (el.name) return el.tagName.toLowerCase() + '[name="' + CSS.escape(el.name) + '"]';
+    return null;
+  }
+  function lost() { var a = document.activeElement; return !a || a === document.body || !a.isConnected || !a.closest('.kwin'); }
+  document.addEventListener('keydown', function (e) { if (e.key !== 'Tab') return; var k = keyOf(e.target); if (k) pend = { key: k, tab: true, back: e.shiftKey, t: Date.now() }; }, true);
+  document.addEventListener('change', function (e) { var k = keyOf(e.target); if (!k) return; if (pend && pend.tab && Date.now() - pend.t < 400) return; pend = { key: k, tab: false, t: Date.now() }; }, true);
+  function restore() {
+    if (!pend || Date.now() - pend.t > 1500) { pend = null; return; }
+    if (!lost()) { pend = null; return; }
+    var w = document.querySelector('.kov .kwin') || document; var el = w.querySelector(pend.key); if (!el) return;
+    var go = el;
+    if (pend.tab) { var L = Array.prototype.filter.call(w.querySelectorAll(FOC), function (x) { return x.offsetParent !== null; }), i = L.indexOf(el);
+      if (i >= 0) go = L[pend.back ? Math.max(0, i - 1) : Math.min(L.length - 1, i + 1)] || el; }
+    pend = null; try { go.focus({ preventScroll: true }); if (go.select && /^(text|search|number|)$/.test(go.type || '') && go.tagName === 'INPUT') go.select(); } catch (e) {}
+  }
+  var raf = 0; new MutationObserver(function () { Array.prototype.forEach.call(document.querySelectorAll('.kwin a.v8x:not([tabindex])'), function (a) { a.tabIndex = -1; }); if (!pend || raf) return; raf = requestAnimationFrame(function () { raf = 0; restore(); }); }).observe(document.documentElement, { childList: true, subtree: true });
+  document.addEventListener('focusout', function () { if (pend) setTimeout(restore, 0); }, true);
+})();
+
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
 (function () {
