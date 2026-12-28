@@ -7133,6 +7133,9 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .v90hx .v90pmw{position:relative}
 .v90hx .v90pm{top:calc(100% + 4px)!important;bottom:auto!important;right:0;left:auto;z-index:20}
 
+.kd .kdx{font:inherit;width:100%;border:1px solid #cfd6e0;border-radius:6px;padding:6px 10px;margin-top:4px}
+.kd .kdx:focus{outline:2px solid #1d4ed8;outline-offset:0;border-color:#1d4ed8}
+
 </style>
 </head>
 <body>
@@ -13940,7 +13943,7 @@ document.addEventListener('click', function (e) { var b = e.target.closest('[dat
   var go = function () { busy(b, true, 'Saving…'); call('receiveTurnover', S.token, no2, miss ? { missing: miss } : {}).then(function (r) { var i = S.reg.findIndex(function (x) { return x.PR_No === no2; }); if (i >= 0 && r.pr) { var T = r.turnover || {}; S.reg[i] = Object.assign({}, S.reg[i], r.pr, { Turn: { h: T.handedAt || '', hb: T.handedBy || '', r: T.receivedAt || '', rb: T.receivedBy || '', c: T.conformed || '', coa: '' } }); }
       if (!miss) { S.k59new = S.k59new || {}; S.k59new[no2] = 1; notify('s', no2 + ': received', 'COA transmittal due in 5 working days.'); } else notify('w', no2 + ': sent back', 'The processor sees your note.'); k59Cards(); try { renderCounts(); if (S.view === 'home') renderHome(); } catch (er) {} })
     .catch(function (er) { busy(b, false); notify('e', "Couldn't save", er.message); }); };
-  if (b.dataset.k59miss) { var t = window.prompt('Which paper is missing?'); if (!t || !t.trim()) return; miss = t.trim(); } go(); });
+  if (b.dataset.k59miss) { kAskText({ title: 'Which paper is missing?', label: 'Paper still missing', placeholder: 'e.g. Signed conforme page', ok: 'Record it' }).then(function (t) { if (!t) return; miss = t; go(); }); return; } go(); });
 renderCounts = (function (orig) { return function () { var r = orig.apply(this, arguments); try { k59Cards(); } catch (e) {} return r; }; })(renderCounts);
 /* Post-procurement's My Work: hide post steps until the turnover is received; COA panel on top */
 kTasks = (function (orig) { return function () { var T = orig.apply(this, arguments); return T.filter(function (t) { var r = t.r; if (t.go !== 'post') return true; if (r.Turn) return !!r.Turn.r; return String(r.Processed_At || '').slice(0, 10) < '2026-12-20'; }); }; })(kTasks);
@@ -14525,8 +14528,8 @@ function mdForm(kind, row) {
       mdRow('ID', false, mdIn('mfI', r && r.id, 'e.g. Processor 2')) + mdRow('Email', false, mdIn('mfE', r && r.email, 'shown on the QR page')) + mdRow('Mobile', false, mdIn('mfM', r && r.mobile, 'e.g. 0917-123-4567')) +
       (edit ? mdRow('PIN', false, (r.pinSet ? 'set · ' : '<span class="amb">no PIN yet</span> · ') + '<button type="button" class="btn sm" id="mfPin">Set a temporary PIN</button>') : '<p class="muted" style="margin:6px 0 0">After saving, set a temporary PIN for them (Edit › Set a temporary PIN). They change it after signing in.</p>'),
       '<b>Where this shows</b><div class="mdprev">Sign-in list · processor pickers · QR page "Contact the processor" · performance pages</div>');
-    if (edit) o.querySelector('#mfPin').onclick = function () { var pin = prompt('Temporary PIN for ' + r.name + ' (4 to 8 digits):'); if (!pin) return;
-      call('resetPin', S.token, r.name, pin).then(function () { notify('s', 'Temporary PIN set for ' + r.name, 'Give it to them; they change it after signing in.'); mdLoad(); }).catch(fail("Couldn't set the PIN")); };
+    if (edit) o.querySelector('#mfPin').onclick = function () { kAskText({ title: 'Temporary PIN for ' + r.name, label: 'Temporary PIN', note: '4 to 8 digits. Give it to them; they change it after signing in.', type: 'password', inputmode: 'numeric', ok: 'Set the PIN', check: function (v) { return /^\d{4,8}$/.test(v) ? '' : 'The PIN must be 4 to 8 digits.'; } }).then(function (pin) { if (!pin) return;
+      call('resetPin', S.token, r.name, pin).then(function () { notify('s', 'Temporary PIN set for ' + r.name, 'Give it to them; they change it after signing in.'); mdLoad(); }).catch(fail("Couldn't set the PIN")); }); };
     o.querySelector('[data-mdok]').onclick = function () { mdSave(o, 'user', { name: mdV(o, 'mfN'), roles: [].map.call(o.querySelectorAll('.mdchip input:checked'), function (x) { return x.value; }), id: mdV(o, 'mfI'), email: mdV(o, 'mfE'), mobile: mdV(o, 'mfM') }, orig, (edit ? r.name : mdV(o, 'mfN')) + ' saved'); };
     return;
   }
@@ -15204,7 +15207,7 @@ function v90Canvass(d, tab) {
     if (t.id === 'cvWin') { V.abstract.supplier = t.value; auto = !t.value; paint(); return; }
     if (t.id === 'cvRes') { V.quotes.cresult = t.value; paint(); return; }
     if (t.id === 'v90er') { V.eligibility.eresult = t.value; if (/^Responsive/.test(t.value)) { var L0 = []; try { L0 = JSON.parse(V.eligibility.lack || '[]'); } catch (e2) {} var ds = L0.map(function (x) { return x.done || ''; }).concat([(V.quotes || {}).date || '']).filter(Boolean).sort(); V.eligibility.date = ds.pop() || todayISO(); } else V.eligibility.date = ''; paint(); return; }
-    if (t.id === 'v90lk' && t.value) { var L1 = []; try { L1 = JSON.parse(V.eligibility.lack || '[]'); } catch (e3) {} var nm = t.value === '__other' ? (prompt('Document still to comply:') || '').trim() : t.value; if (nm) { L1.push({ doc: nm, by: '', done: '' }); V.eligibility.lack = JSON.stringify(L1); } paint(); return; }
+    if (t.id === 'v90lk' && t.value) { var L1 = []; try { L1 = JSON.parse(V.eligibility.lack || '[]'); } catch (e3) {} if (t.value === '__other') { t.value = ''; kAskText({ title: 'Document still to comply', label: 'Document', placeholder: 'e.g. Certificate of exclusive distributorship', ok: 'Add' }).then(function (nm) { if (nm) { L1.push({ doc: nm, by: '', done: '' }); V.eligibility.lack = JSON.stringify(L1); } paint(); }); return; } var nm = t.value; if (nm) { L1.push({ doc: nm, by: '', done: '' }); V.eligibility.lack = JSON.stringify(L1); } paint(); return; }
     if (t.dataset.lk != null) { var L2 = []; try { L2 = JSON.parse(V.eligibility.lack || '[]'); } catch (e4) {} L2[+t.dataset.lk][t.dataset.lf] = t.value; V.eligibility.lack = JSON.stringify(L2); paint(); return; }
     if (t.dataset.qall) { var on2 = t.checked; Q.forEach(function (q) { if (t.dataset.qall === 'on') q.on = on2; else if (q.on) q.doc = on2; }); paint(); return; }
     if (t.dataset.s && t.dataset.k) { V[t.dataset.s][t.dataset.k] = t.value; paint(); } });
@@ -15946,7 +15949,7 @@ v90StepLabel = (function (orig) { return function (r) { if (!r) return '';
 /* 1. finishing the RFQ builder completes step 5 */
 function v90Fin(C, p, redraw) {
   if (C.fin) return; C.fin = 1;
-  call('rfqFinish', S.token, p.PR_No).then(function (x) { C.d = x; S.det.assess = x; try { afterAction('assess', x, 's', p.PR_No + ': RFQ builder complete', x.pr.Next_Step ? 'Next: ' + x.pr.Next_Step : ''); } catch (e) {} if (redraw) redraw(); })
+  call('rfqFinish', S.token, p.PR_No).then(function (x) { C.d = x; S.det.assess = x; try { afterAction('assess', x, 's', p.PR_No + ': RFQ builder complete', x.pr.Next_Step ? 'Next: ' + x.pr.Next_Step : ''); } catch (e) {} try { if (redraw) redraw(); } catch (e2) {} })
     .catch(function (e) { C.fin = 0; fail("Couldn't complete step 5")(e); });
 }
 document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('#k2OpenNext'); if (!b) return; e.preventDefault(); e.stopPropagation();
@@ -16667,6 +16670,64 @@ document.addEventListener('click', function (e) { var t = e.target; if (!t.close
   var raf = 0; new MutationObserver(function () { Array.prototype.forEach.call(document.querySelectorAll('.kwin a.v8x:not([tabindex])'), function (a) { a.tabIndex = -1; }); if (!pend || raf) return; raf = requestAnimationFrame(function () { raf = 0; restore(); }); }).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('focusout', function () { if (pend) setTimeout(restore, 0); }, true);
 })();
+
+/* v116 · One look for every question: KAIROS dialogs replace the browser's own prompt / confirm boxes. */
+function kAskText(o) {
+  o = o || {};
+  return new Promise(function (resolve) {
+    var ov = document.createElement('div'); ov.className = 'kd-ov';
+    ov.innerHTML = '<div class="kd" role="dialog" aria-modal="true" aria-labelledby="kdT">' +
+      '<div class="kd-top"><div class="kd-ic tones-bl">' + ICON.info + '</div><div><h2 class="kd-t" id="kdT">' + esc(o.title || '') + '</h2>' + (o.sub ? '<div class="kd-s">' + esc(o.sub) + '</div>' : '') + '</div></div>' +
+      '<div class="kd-body"><label for="kdX">' + esc(o.label || '') + '</label><input id="kdX" class="kdx" type="' + (o.type || 'text') + '"' + (o.inputmode ? ' inputmode="' + o.inputmode + '"' : '') + ' placeholder="' + esc(o.placeholder || '') + '" value="' + esc(o.value || '') + '" autocomplete="off">' +
+      '<div class="kd-note kdxm" style="margin-top:6px">' + esc(o.note || '') + '</div></div>' +
+      '<div class="kd-foot"><button type="button" class="btn" id="kdNo">' + esc(o.cancel || 'Cancel') + '</button><button type="button" class="btn primary" id="kdOk">' + esc(o.ok || 'OK') + '<kbd>Enter</kbd></button></div></div>';
+    document.body.appendChild(ov);
+    var inp = ov.querySelector('#kdX'), msg = ov.querySelector('.kdxm'), before = document.activeElement;
+    var done = function (v) { document.removeEventListener('keydown', key, true); if (ov.parentNode) ov.parentNode.removeChild(ov); try { if (before && before.isConnected) before.focus(); } catch (e) {} resolve(v); };
+    var ok = function () { var v = inp.value.trim(); if (!v) { msg.textContent = o.required || 'Type something first.'; msg.style.color = '#c62828'; inp.focus(); return; }
+      if (o.check) { var bad = o.check(v); if (bad) { msg.textContent = bad; msg.style.color = '#c62828'; inp.focus(); return; } } done(v); };
+    var key = function (e) { if (e.key === 'Escape') { e.preventDefault(); done(null); } else if (e.key === 'Enter' && e.target !== ov.querySelector('#kdNo')) { e.preventDefault(); ok(); } };
+    document.addEventListener('keydown', key, true);
+    ov.querySelector('#kdOk').onclick = ok; ov.querySelector('#kdNo').onclick = function () { done(null); };
+    setTimeout(function () { inp.focus(); inp.select(); }, 30);
+  });
+}
+/* Supplier Directory: leaving an unsaved supplier asks in the KAIROS dialog (was the browser's confirm box). */
+(function () {
+  var askLeave = function () { return ask({ tone: 'a', icon: 'warn', title: 'Leave without saving the supplier?', sub: 'Your changes to this supplier are not saved yet.', ok: 'Leave without saving', cancel: 'Go back' }); };
+  if (typeof supOpen === 'function') { var so = supOpen; supOpen = function (id) { if (SUP.edit && SUP.dirty) { askLeave().then(function (y) { if (y) { SUP.dirty = false; so(id); } }); return; } so(id); }; }
+  if (typeof confirmLeaveSup === 'function') confirmLeaveSup = function () { if (!SUP.dirty) return true; askLeave().then(function (y) { if (y) { SUP.dirty = false; var b = $('supAdd'); if (b) b.click(); } }); return false; };
+})();
+
+/* v116 · Saved PDFs keep their look: the page's own styles go along with the document (Apps Script makes the PDF
+   from the document alone, so without them forms like the SPAF came out as plain text). Only the rules the
+   document uses are sent, to keep it small. */
+function kPdfCss(html) {
+  html = String(html || ''); if (/^<style data-kpdf>/.test(html)) return html;
+  var cls = {}, m, re = /class="([^"]+)"/g; while ((m = re.exec(html))) m[1].split(/\s+/).forEach(function (c) { if (c) cls[c] = 1; });
+  var ids = {}; re = /id="([^"]+)"/g; while ((m = re.exec(html))) ids[m[1]] = 1;
+  var tags = { table: 1, td: 1, th: 1, tr: 1, b: 1, small: 1, h1: 1, h2: 1, h3: 1, p: 1, div: 1, span: 1, i: 1, u: 1, hr: 1, img: 1, ul: 1, ol: 1, li: 1 };
+  var used = function (sel) { var parts = sel.match(/[.#]?[A-Za-z_][\w-]*/g) || []; var any = false;
+    for (var i = 0; i < parts.length; i++) { var p = parts[i]; if (p[0] === '.') { if (!cls[p.slice(1)]) return false; any = true; } else if (p[0] === '#') { if (!ids[p.slice(1)]) return false; any = true; } }
+    return any; };
+  var out = [];
+  Array.prototype.forEach.call(document.styleSheets, function (ss) { var rules; try { rules = ss.cssRules; } catch (e) { return; } if (!rules) return;
+    Array.prototype.forEach.call(rules, function (r) {
+      if (r.type === 1) { var keep = r.selectorText.split(',').filter(function (s) { s = s.replace(/body\.v25\s+|\.kwin\s+|#printArea\s+|\.kov\s+|\.v5pv\s+|\.v8pv\s+/g, ''); return used(s); });
+        if (keep.length) out.push(keep.map(function (s) { return s.replace(/body\.v25\s+|\.kwin\s+|#printArea\s+|\.kov\s+|\.v5pv\s+|\.v8pv\s+/g, ''); }).join(',') + '{' + r.style.cssText + '}'); }
+      else if (r.type === 4 && /print/.test(r.conditionText || r.media.mediaText)) Array.prototype.forEach.call(r.cssRules, function (x) { if (x.type === 1 && x.selectorText.split(',').some(used)) out.push(x.cssText); });
+    }); });
+  return '<style data-kpdf>body{margin:0;font-family:Calibri,Carlito,Arial,sans-serif;color:#000}' + out.join('\n') + '</style>' + html;
+}
+call = (function (orig) { return function (fn) {
+  var a = Array.prototype.slice.call(arguments);
+  try {
+    if (fn === 'savePrPdf' && a[4]) a[4] = kPdfCss(a[4]);
+    else if (fn === 'makeRfqPdf' && a[3]) a[3] = kPdfCss(a[3]);
+    else if (fn === 'sendTransmittal' && a[3] && Array.isArray(a[3].docs)) a[3] = Object.assign({}, a[3], { docs: a[3].docs.map(function (d) { return d && d.html ? Object.assign({}, d, { html: kPdfCss(d.html) }) : d; }) });
+    else if (fn === 'sendRfqEmail' && a[3] && a[3].html) a[3] = Object.assign({}, a[3], { html: kPdfCss(a[3].html) });
+  } catch (e) {}
+  return orig.apply(this, a); }; })(call);
 
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
