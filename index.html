@@ -16816,6 +16816,15 @@ call = (function (orig) { return function (fn) {
       if (id) setTimeout(function () { k40Show(r, id); }, 300); } catch (e) { console.log('confirm', e); } return r; });
 }; })(call);
 
+/* v123b: AOC remarks per the approved rules (no "Responsive"); certification centered. */
+v8rmk = function (q, i, n, ABC) { var a = q.on ? Number(q.amount) || 0 : 0; if (!a) return 'No quote submitted.';
+  var over = a > ABC ? ' Beyond the Approved Budget for the Contract.' : '';
+  if (n === 1) return 'Single Calculated Quotation.' + over;
+  if (i === 0) return 'Lowest Calculated Quotation.' + over;
+  if (i === n - 1) return 'Highest quoted price.' + over;
+  var o = i + 1; return o + (o === 2 ? 'nd' : o === 3 ? 'rd' : 'th') + ' Lowest quoted price.' + over; };
+v8Paper = (function (orig) { return function () { return String(orig.apply(this, arguments)).replace('<tr style="height:40px"><td colspan="11">', '<tr style="height:40px"><td colspan="11" style="text-align:center">'); }; })(v8Paper);
+
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
 (function () {
