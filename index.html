@@ -17788,7 +17788,7 @@ kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.
 var K65_FIRST = { da: 'Request for Price Validation', dc: 'BAC presentation', lov: 'BAC presentation', svp: 'Request for Quotation' };
 jrModel = (function (orig) { return function (d) { var M = orig.apply(this, arguments);
   try { if (d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0 && Array.isArray(M) && !M.some(function (x) { return x.state === 'now'; })) {
-    var f = M.filter(function (x) { return /^m:/.test(x.key || '') && x.state !== 'done'; })[0]; if (f) { f.state = 'now'; f.win = true; } } } catch (e) {} return M; }; })(jrModel);
+    var f = M.filter(function (x) { return /^m:/.test(x.key || '') && x.state !== 'done'; })[0]; if (f) { f.state = 'now'; f.can = true; } } } catch (e) {} return M; }; })(jrModel);
 kNext = (function (orig) { return function (d, view) {
   try { if (view !== 'post' && d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0) { var f = (d.ms || []).filter(function (x) { return x.applicable && !x.done && (x.lane || 'proc') === 'proc'; })[0]; if (f) return { ms: f }; } } catch (e) {}
   return orig.apply(this, arguments); }; })(kNext);
@@ -17797,6 +17797,9 @@ kTasks = (function (orig) { return function () { var T = orig.apply(this, argume
 window.addEventListener('click', function (e) { var nb = e.target.closest && e.target.closest('[data-ka="next"]'); if (!nb) return;
   var view = nb.closest('#kRecP') ? 'post' : 'assess', d = S.det[view]; if (!d || !d.pr || d.pr.Status !== ST.ACK || K65_NEW.indexOf(kTpl(d.pr.Mode)) < 0) return;
   var nx = kNext(d, view); if (!nx || !nx.ms) return; e.preventDefault(); e.stopPropagation(); kOpenStep(view, nx.ms.id); }, true);
+kFormOpen = (function (orig) { return function () { var d = S.det.assess;
+  try { if (d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0) { var f = (d.ms || []).filter(function (x) { return x.applicable && !x.done && (x.lane || 'proc') === 'proc'; })[0]; if (f) { kClose(); return kOpenStep('assess', f.id); } } } catch (e) {}
+  return orig.apply(this, arguments); }; })(kFormOpen);
 
 /* ============ v132: Pre-Award Technical Verification per approved v131 — 1 · Prepare and route · 2 · Result (SVP; DA when used).
    Same record and server rules as before (saveSpaf, v2 cycles): the endorsement no. on the first save, routing to the end-user, result after the papers come back. ============ */
