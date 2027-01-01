@@ -4749,9 +4749,7 @@ function kfbStartFresh(token, confirmText) {
     sc.onload = function () { ok(window.html2pdf); }; sc.onerror = function () { H2P = null; no(new Error('The PDF maker could not load. Check the internet connection.')); }; document.head.appendChild(sc); })); }
   function makePdf(html, landscape) {
     return h2p().then(function (lib) {
-      var box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + (landscape ? '297mm' : '210mm') + ';background:#fff'; box.innerHTML = String(html || ''); document.body.appendChild(box);
-      return lib().set({ margin: 0, image: { type: 'jpeg', quality: 0.95 }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' }, pagebreak: { mode: ['css', 'legacy'] } })
-        .from(box).outputPdf('datauristring').then(function (u) { box.remove(); return String(u).split(',')[1]; }, function (e) { box.remove(); throw e; });
+      return v155Pdf(lib, String(html || ''), landscape);
     });
   }
   /* Before an email: PDFs of the pages are drawn in the browser, and the kept files it attaches are fetched. */
@@ -5669,7 +5667,7 @@ body, button, input, select, textarea{font-family:Verdana,Geneva,Tahoma,'Segoe U
 
 .rq-ed td input,.rq-ed td textarea{width:100%}.rq-ed td textarea{min-height:60px;padding:6px 8px}
 .rq-doc{font-family:Georgia,'Times New Roman',serif;font-size:var(--k-s-11_5,11.5px);color:var(--k-fg-ink-111111,#111);line-height:1.35}
-.rq-fix{position:fixed;top:0;left:0;right:0;background:var(--k-bg-card-ffffff,#fff)}.rq-sp{height:86px}.rq-wrap{width:100%;border-collapse:collapse}.rq-wrap>thead>tr>td,.rq-wrap>tbody>tr>td{padding:0;border:0;white-space:normal}.rq-doc td{white-space:normal}.rq-doc .rq-kv td,.rq-doc .rq-meta td{white-space:nowrap}
+.rq-fix{position:fixed;top:0;left:0;right:0;background:var(--k-bg-card-ffffff,#fff)}.rq-sp{height:86px}.rq-l2>*{visibility:hidden}@media print{.rq-fix{display:none}.rq-sp.rq-l2{height:auto;min-height:86px}.rq-l2>*{visibility:visible}}.rq-wrap{width:100%;border-collapse:collapse}.rq-wrap>thead>tr>td,.rq-wrap>tbody>tr>td{padding:0;border:0;white-space:normal}.rq-doc td{white-space:normal}.rq-doc .rq-kv td,.rq-doc .rq-meta td{white-space:nowrap}
 .rq-lh{display:flex;align-items:center;gap:12px;padding-bottom:6px}.rq-ad{border-left:1.4px solid var(--k-bd-field-333333,#333);padding-left:9px;font:9px/1.3 Arial,sans-serif}.rq-ad b{font-size:9.6px}
 .rq-h{text-align:center;font-size:var(--k-s-14_5,14.5px);letter-spacing:.04em;margin:6px 0 4px;border-bottom:1.4px solid var(--k-bd-field-111111,#111);padding-bottom:4px;font-family:Georgia,serif}
 .rq-meta{margin:8px 0 12px auto;border-collapse:collapse}.rq-meta td{padding:1px 8px;font-weight:700;border:0}.rq-meta td+td{border-bottom:1px solid var(--k-bd-field-111111,#111);min-width:150px}
@@ -6419,8 +6417,8 @@ input,select,textarea{font-size:var(--k-s-11_5,11.5px)}
 .kt2split:has([data-k="prep"]) .kt2prev .rbpaper{zoom:.66}
 .kt2sum em{font-size:var(--k-s-10,10px)!important;font-style:normal;color:var(--k-fg-muted-5e6a7a,#5E6A7A);line-height:1.35}.kt2sum span{font-size:var(--k-s-10_5,10.5px)}
 
-td:not([class*=paper] *):not(.pg *):not(.kt2prev *):not(.rbpaper *),th:not([class*=paper] *):not(.pg *):not(.kt2prev *):not(.rbpaper *){font-size:var(--k-s-11,11px)!important}
-td .muted:not([class*=paper] *),td .dz,td small:not([class*=paper] *){font-size:var(--k-s-10_5,10.5px)!important}
+td:not([class*=paper] *):not(.pg *):not(.kt2prev *):not(.rbpaper *):not(:where(#printArea,#v155w,.html2pdf__container,body>div[style*="0000px"],.slip,.k5,.rq-doc,.d5pg,.d5noa,.v8aoq) *),th:not([class*=paper] *):not(.pg *):not(.kt2prev *):not(.rbpaper *):not(:where(#printArea,#v155w,.html2pdf__container,body>div[style*="0000px"],.slip,.k5,.rq-doc,.d5pg,.d5noa,.v8aoq) *){font-size:var(--k-s-11,11px)!important}
+td .muted:not([class*=paper] *):not(:where(#printArea,#v155w,.html2pdf__container,body>div[style*="0000px"],.slip,.k5,.rq-doc,.d5pg,.d5noa,.v8aoq) *),td .dz,td small:not([class*=paper] *):not(:where(#printArea,#v155w,.html2pdf__container,body>div[style*="0000px"],.slip,.k5,.rq-doc,.d5pg,.d5noa,.v8aoq) *){font-size:var(--k-s-10_5,10.5px)!important}
 .badge{font-size:var(--k-s-10_5,10.5px)!important;padding:1px 7px!important}
 .muted,.sub,p.sub,.kdsf,.kdsf span,.nw-footer,.nw-footer span{font-size:var(--k-s-10_5,10.5px)}
 h1{font-size:var(--k-s-17,17px)!important}h2{font-size:var(--k-s-14,14px)}.qtop h2,#txAside h2{font-size:var(--k-s-13,13px)!important}
@@ -7316,7 +7314,7 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .v90opt small b.r{color:var(--k-fg-bad-c62828,#c62828)}
 .btn.primary.danger{background:var(--k-bg-bad-c62828,#c62828);border-color:var(--k-bd-bad-c62828,#c62828)}
 
-.slip td,.slip th,.k5 td,.k5 th,.mm-paper td,#printArea td,#printArea th,.v90paper td,.v90paper th{white-space:normal;overflow-wrap:anywhere}
+.slip td,.slip th,.k5 td,.k5 th,.mm-paper td,#printArea td,#printArea th,.v90paper td,.v90paper th{white-space:normal;overflow-wrap:break-word}
 .k59h .k5 table{table-layout:fixed;width:100%}
 
 .jtbl.v90hj{max-height:calc(100vh / var(--kz,1) - 330px)!important;min-height:0!important;overflow-y:auto!important;scrollbar-gutter:stable}
@@ -8557,7 +8555,7 @@ function rfqDoc(d, f) {
     '<p class="c" style="margin-top:14px">I hereby certify to comply and deliver all the above requirements.</p>' + sig;
   var annexB = '<div class="rq-br"></div><p class="c" style="margin-top:18px"><b>\u201cANNEX B\u201d</b></p><div class="rq-box"><div class="c"><b>TERMS AND CONDITIONS:</b></div><ol class="rq-ol">' + RFQ_TERMS.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ol></div>' +
     '<p style="margin-top:16px">I hereby declare that I understand and acknowledge the terms and conditions listed.</p>' + sig;
-  return '<div class="rq-doc"><div class="rq-fix">' + lh + '</div><table class="rq-wrap"><thead><tr><td><div class="rq-sp"></div></td></tr></thead><tbody><tr><td>' + page1 + annexA + annexB + '</td></tr></tbody></table></div>';
+  return '<div class="rq-doc"><div class="rq-fix">' + lh + '</div><table class="rq-wrap"><thead><tr><td><div class="rq-sp rq-l2">' + lh + '</div></td></tr></thead><tbody><tr><td>' + page1 + annexA + annexB + '</td></tr></tbody></table></div>';
 }
 function kRfq(d, onSaved) {
   var p = d.pr, f0 = d.rfqForm || {}, abc = Number(p.ABC) || 0;
@@ -10757,7 +10755,7 @@ $('txQ').oninput = function () { S.tx.q = this.value; drawTx(); };
 $('txReload').onclick = loadTx;
 $('txPrint').onclick = function () {
   var rows = txRows();
-  printSlip('<div class="slip" style="max-width:none"><div class="sl-head"><div class="sl-org">PhilHealth Regional Office NCR · Procurement Unit<br><b>KAIROS · Transactions</b></div><div class="sl-no"><span>' + esc(S.tx.type) + (S.tx.month ? ' · ' + esc(S.tx.month) : '') + '</span><b style="font-size:var(--k-s-18,18px)">' + rows.length + ' docs</b></div></div>' + txTable(rows) + '</div>');
+  printSlip('<style>.v155tx td,.v155tx th{font-size:9px!important;padding:3px 5px!important}.v155tx td:first-child,.v155tx td:nth-child(4){white-space:nowrap}</style><div class="slip v155tx" style="max-width:none"><div class="sl-head"><div class="sl-org">PhilHealth Regional Office NCR · Procurement Unit<br><b>KAIROS · Transactions</b></div><div class="sl-no"><span>' + esc(S.tx.type) + (S.tx.month ? ' · ' + esc(S.tx.month) : '') + '</span><b style="font-size:var(--k-s-18,18px)">' + rows.length + ' docs</b></div></div>' + txTable(rows) + '</div>');
 };
 
 /* ---------- public status page (QR) ---------- */
@@ -13510,7 +13508,7 @@ function v5Facts(d, V) {
 }
 function v5Noa(F) {
   var t = esc(F.title), sp = F.sup || {};
-  return '<div class="d5noa"><table class="lh"><tr><td style="width:46%"><span class="lg">PhilHealth<br>logo</span><span class="lg">Bagong<br>Pilipinas</span></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table>' +
+  return '<div class="d5noa"><table class="lh"><tr><td style="width:46%"><img src="' + RFQ_LOGO.ph + '" alt="PhilHealth" style="height:42px;vertical-align:middle;margin-right:8px"><img src="' + RFQ_LOGO.bp + '" alt="Bagong Pilipinas" style="height:40px;vertical-align:middle"></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table>' +
     '<div style="border-top:1px solid #000;margin-top:4pt"></div><h1>NOTICE OF AWARD</h1><div class="cn">' + esc(F.noa || 'PNA-(assigned on save)') + '</div><div class="pt">' + t + '</div>' +
     '<p>' + (v5mdy(F.noaDate) || '_______________') + '</p><p style="line-height:1.25"><b>' + esc(String(sp.rep || '').toUpperCase()) + '</b><br><i><u>' + esc(sp.des || 'Authorized Representative') + '</u></i><br><b>' + esc(F.supName) + '</b><br>' + esc(sp.addr || '') + '</p>' +
     '<p>Dear ' + esc(F.sal) + ',</p><p>We are pleased to inform you that your quotation for the <b>' + t + '</b> in the amount of <b>' + esc(v5words(F.gross || F.amount)) + ' (Php' + v5pe(F.gross || F.amount) + ')</b> undertaken through <b>' + esc(F.mode) + '</b> in accordance with the Implementing Rules Regulations of Republic Act No. 12009, has been determined to be the most advantageous contract to the government.</p>' +
@@ -17343,9 +17341,9 @@ v8Paper = (function (orig) { return function () { return String(orig.apply(this,
 
 /* ============ v124 stage 2 prints (approved 28 Dec): one letter look (v117), COA letter (v113b),
    SNOD/SNOSS endorsements, SPAF / food tasting endorsement, AOC certification wordings (v114). ============ */
-function k60Lh() { return '<table class="lh"><tr><td style="width:46%"><span class="lg">PhilHealth<br>logo</span><span class="lg">Bagong<br>Pilipinas</span></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table><div style="border-top:1px solid #000;margin-top:4pt"></div>'; }
+function k60Lh() { return '<table class="lh"><tr><td style="width:46%"><img src="' + RFQ_LOGO.ph + '" alt="PhilHealth" style="height:42px;vertical-align:middle;margin-right:8px"><img src="' + RFQ_LOGO.bp + '" alt="Bagong Pilipinas" style="height:40px;vertical-align:middle"></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table><div style="border-top:1px solid #000;margin-top:4pt"></div>'; }
 function k60Ft() { return '<div class="k60ft"><span class="k60tv">TÜV<br>ISO 9001</span><span>PhilHealth Regional Office NCR · Procurement Unit</span></div>'; }
-function k60Who(o, dflt) { return o && o.name ? '<b>' + esc(String(o.name).toUpperCase()) + '</b><br>' + esc(o.title || dflt || '') : '<b>[NAME]</b><br>' + esc(dflt || ''); }
+function k60Who(o, dflt) { return o && o.name ? '<b>' + esc(String(o.name).toUpperCase()) + '</b><br>' + esc(o.title || dflt || '').replace(/&lt;br&gt;/g, '<br>') : '<b>[NAME]</b><br>' + esc(dflt || '').replace(/&lt;br&gt;/g, '<br>'); }
 /* o: { date, dateRow, to:{name,title}, toD, thru:{...}, thruD, from:{...}, fromD, subj, open, rows:[[k,v]], body (html), att:[...], ack (html) } */
 function k60Memo(o) {
   var hd = [['FOR', k60Who(o.to, o.toD)]];
@@ -17542,7 +17540,7 @@ function k62Mail(d, V, no) { var s = k62Sup(V.supplier) || {};
   return { to: s.email || '', subject: 'Request for Price Validation · ' + (no || 'RPV') + ' · ' + String(d.pr.Particulars || '').replace(/\s+/g, ' ').trim().slice(0, 120),
     body: 'Dear ' + (s.rep || 'Sir/Madam') + ',\n\nGood day!\n\nPRO NCR requests the validation of the price of the item(s) in the attached Request for Price Validation (' + (no || 'RPV') + ') for PR No. ' + d.pr.PR_No + '. Please fill in your best price, sign, and send it back from ' + (k60Date(V.from) || '') + ' to ' + (k60Date(V.to) || '') + '.\n\nThe technical specifications are attached.\n\nThank you.\n\nProcurement Unit\nPhilHealth Regional Office NCR' }; }
 function k62Proof(d, V, no, m) { return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<p style="text-align:center;margin:10pt 0"><b style="font-size:13pt">PROOF OF SENDING</b><br>' + esc(no) + '</p>' +
-  '<div class="k60dl">' + [['PR No.', d.pr.PR_No], ['To', (V.sentName || '') + ' <' + (V.sentTo || m.to) + '>'], ['Subject', m.subject], ['Sent', V.sentAt || V.sent || ''], ['Sent by', 'KAIROS · ' + (S.user && S.user.name || '')], ['Attachments', V.files || '']].map(function (r) { return '<div><span>' + esc(r[0]) + '</span><span>:</span><span>' + esc(r[1]) + '</span></div>'; }).join('') + '</div></div>' + k60Ft() + '</div>'; }
+  '<div class="k60dl">' + [['PR No.', d.pr.PR_No], ['To', (V.sentName || '') + ' <' + (V.sentTo || m.to) + '>'], ['Subject', m.subject], ['Sent', V.sentAt || V.sent || ''], ['Sent by', 'KAIROS · ' + (S.user && S.user.name || '')], ['Attachments', V.files || '']].map(function (r) { return '<div><span>' + esc(r[0]) + '</span><span> : </span><span>' + esc(r[1]) + '</span></div>'; }).join('') + '</div></div>' + k60Ft() + '</div>'; }
 
 function k62Rpv(d, tab) {
   var x = k62M(d, 'price'), V = Object.assign({}, x.values || {}), no = x.docNo || '', it = k62Items(V, d), mi = it.length > 1, FI = [];
@@ -17785,7 +17783,7 @@ function k64Rfq(d, tab) {
              k62Row('', '<button type="button" class="btn" id="k64rs">' + (lov ? 'Send to ' + ven.length + ' ' + vn + (ven.length === 1 ? '' : 's') : 'Send') + '</button>' + (V.sentAt ? ' <span class="ok">✓ sent ' + esc(V.sentAt) + '</span>' : ''))
           : (lov ? '' : k62Row('Email address', '<div class="k63cp"><div class="k63ro">' + esc(m.to || '—') + '</div><button type="button" class="btn" data-k64cp="to">Copy</button></div>') + k62Row('Subject', '<div class="k63cp"><div class="k63ro">' + esc(m.subject) + '</div><button type="button" class="btn" data-k64cp="subject">Copy</button></div>') + k62Row('Message', '<div class="k63cp"><div class="k63ro">Template message (not shown)</div><button type="button" class="btn" data-k64cp="body">Copy</button></div>'))) +
         k62Row('Date sent', k62Date('sent', V.sent)); },
-    print: function (t) { if (t === 0) { var h = rfqPaper(), inv = tp !== 'dc' ? '' : k64LtrInv(d, V, k62Sup(V.supplier)), all = h + (inv ? '<div style="page-break-before:always"></div>' + inv : '');
+    print: function (t) { if (t === 0) { var h = rfqPaper(), inv = tp !== 'dc' ? '' : k64LtrInv(d, V, k62Sup(V.supplier)), all = h + inv;
         return [['Print preview › Print (RFQ' + (tp !== 'dc' ? '' : ' + invitation letter') + ')', function () { v90OpenPv('Request for Quotation · PR ' + d.pr.PR_No, '<div class="rbpaper">' + all + '</div>', function () { printSlip(all); }); }], ['Save PDF', function () { printSlip(all); }], ['Save Word', function () { v5Doc(all, 'RFQ ' + (no || d.pr.PR_No)); }]]; }
       if (t === 2) return null;
       if (V.via !== 'Gmail' && V.sentAt) { var pf = k62Proof(d, V, no, mail(k62Sup(V.supplier))); return [['Proof of sending · Print preview › Print', function () { v90OpenPv('Proof of sending · PR ' + d.pr.PR_No, pf, function () { printSlip(pf); }); }], ['Proof of sending · Save PDF', function () { printSlip(pf); }]]; }
@@ -18220,7 +18218,7 @@ var K153 = {
     return k153Win(d, 'bur', tab, { pill: ['PO / JO no.', F.po || '—'], def: function (V) { if (!V.ftype) V.ftype = /^OVP/i.test(p.Office || '') ? 'BUR' : 'CAF'; },
       start: function (V, x) { return !V.sent ? 0 : !k153In(d, 'bur') ? 1 : 2; },
       mail: { get: mail, kind: 'bur', event: 'Approved copies emailed to end-user', key: 'sent', label: 'Date copy of NOA and PO / JO emailed to end-user', name: p.End_User || '', none: 'No email for ' + (p.End_User || p.Office || 'the end-user') + ' in the master data (end-users)', ph: 'Choose or drop the approved ' + NA + F.kind },
-      tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { v90OpenPv('Email to the end-user', k153Mail(mail(V)), null); }]].concat(F.noa ? [['Notice of Award · print preview', k153See('Notice of Award', function () { return k153Noa(d, F); })]] : [], [[KN + ' · print preview', k153See(KN, function () { return k153Po(d, F); })]]); } },
+      tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { var h = '<div class="v6print">' + k153Mail(mail(V)) + '</div>'; v90OpenPv('Email to the end-user', h, function () { printSlip(h); }); }]].concat(F.noa ? [['Notice of Award · print preview', k153See('Notice of Award', function () { return k153Noa(d, F); })]] : [], [[KN + ' · print preview', k153See(KN, function () { return k153Po(d, F); })]]); } },
         { t: 'Hard copy from the end-user', rows: function (V) { return k153G(V, 'ftype', 'BUR or CAF', ['BUR', 'CAF']) + k153D(V, 'signed', 'Date hard copy (BUR / CAF) received from end-user') + k62Row('Routing to FMS', k153Route(d, 'bur', 'assess', 'unlocks the next tab', 'The routing opens after the hard copy is received and this tab is saved.')); } },
         { t: 'Result', lock: 2, rows: function (V) { return k153Fd(V, 'funded', 'Date funded BUR / CAF received') + k153T(V, 'bur', 'BUR / CAF no.', 'e.g. 27-01-0012') + k153Up(V, 'scan', 'scanUrl', 'Scan of the funded BUR / CAF', 'Choose or drop the scan', 'Goes with the email to the supplier.'); } }] }); },
 
@@ -18229,7 +18227,7 @@ var K153 = {
     var files = function () { return (svp ? [(F.noa || 'NOA') + ' Notice of Award'] : []).concat([(F.po || F.kind) + ' ' + (F.kind === 'PO' ? 'Purchase Order' : 'Job Order'), B.scan || 'Funded ' + FN + (B.bur ? ' ' + B.bur : ''), 'Annex C – Technical Specifications']); };
     return k153Win(d, 'issue', tab, { pill: ['PO / JO no.', F.po || '—'], def: function (V) { V.fund = FN; }, start: function (V) { return V.issued ? 1 : 0; },
       mail: { get: mail, kind: '', event: 'Transmittal emailed', key: 'issued', label: 'Date NOA and PO / JO emailed to supplier', name: F.supName, none: 'No email in the Supplier Directory for ' + F.supName, pre: [B.scan], ph: 'Choose or drop the ' + (svp ? 'NOA, ' : '') + F.kind + ', funded BUR / CAF and Annex C' },
-      tabs: [{ t: 'Transmittal email', send: 1, rows: function () { return ''; }, print: function (V) { var m = mail(V); return k153ProofMenu(d, 'Transmittal emailed', m).concat([['Transmittal letter · print preview', function () { var L = files(); v90OpenPv('Transmittal letter', k153Mail(m, L), function () { printSlip('<div class="v6print">' + v6Proof(d, m, { at: '', to: m.to, cc: m.cc, files: L.join(', '), from: (S.v6me || {}).email || '' }) + '</div>'); }); }]]); } },
+      tabs: [{ t: 'Transmittal email', send: 1, rows: function () { return ''; }, print: function (V) { var m = mail(V); return k153ProofMenu(d, 'Transmittal emailed', m).concat([['Transmittal letter · print preview', function () { var L = files(); var h = '<div class="v6print">' + k153Mail(m, L) + '</div>'; v90OpenPv('Transmittal letter', h, function () { printSlip(h); }); }]]); } },
         { t: 'Conformity', rows: function (V) { return k153D(V, 'ack', 'Date supplier acknowledged receipt', 'Optional') + k153D(V, 'conformed', 'Date conformed by supplier') + k153Up(V, 'signedScan', 'signedUrl', 'Signed copies (scan)', 'Choose or drop the signed copies', 'Optional'); } }] }); },
 
   awardPosting: function (d) { var F = k153F(d); return k153Win(d, 'awardPosting', 0, { pill: ['PO / JO no.', F.po || '—'], start: function () { return 0; },
@@ -18364,7 +18362,7 @@ K153.bur = (function (orig) { return function (d, tab) { if (k64Tpl(d) !== 'dbm'
   return k153Win(d, 'bur', tab, { pill: k155Apr(d), def: function (V) { if (!V.ftype) V.ftype = /^OVP/i.test(p.Office || '') ? 'BUR' : 'CAF'; },
     start: function (V) { return !V.sent ? 0 : !k153In(d, 'bur') ? 1 : 2; },
     mail: { get: mail, kind: 'bur', event: 'Approved copies emailed to end-user', key: 'sent', label: 'Date emailed to end-user', name: p.End_User || '', none: 'No email for ' + (p.End_User || p.Office || 'the end-user') + ' in the master data (end-users)', ph: 'Choose or drop the approved APR' },
-    tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { v90OpenPv('Email to the end-user', k153Mail(mail(V)), null); }]]; } },
+    tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { var h = '<div class="v6print">' + k153Mail(mail(V)) + '</div>'; v90OpenPv('Email to the end-user', h, function () { printSlip(h); }); }]]; } },
       { t: 'Hard copy from the end-user', rows: function (V) { return k153G(V, 'ftype', 'BUR or CAF', ['BUR', 'CAF']) + k153D(V, 'signed', 'Date BUR / CAF received from end-user') + k62Row('Routing to FMS', k153Route(d, 'bur', 'assess', 'unlocks the next tab', 'The routing opens after the hard copy is received and this tab is saved.')); } },
       { t: 'Result', lock: 2, rows: function (V) { return k153Fd(V, 'funded', 'Date funded documents returned by FMS') + k153T(V, 'bur', 'BUR / CAF no.', 'e.g. 27-01-0015') + k153Up(V, 'scan', 'scanUrl', 'Scan of the funded BUR / CAF', 'Choose or drop the scan', 'Optional'); } }] }); }; })(K153.bur);
 K153_DOCS.dbm = ['Purchase Request', 'APR (approved)', 'Funded BUR / CAF', 'Check and proof of deposit to the eWallet', 'Order confirmation (PhilGEPS Virtual Store)'];
@@ -19236,5 +19234,107 @@ body:has(.kov) #k59cards{display:none}
 .mw dt{font-size:11px}.mw-next small{font-size:10px}
 #appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
 </style><!--/textsize-->
+<script>
+/* KAIROS v155 papers: one page where one page is enough, nothing cut off, and Word copies that keep the form's layout */
+function v155Fit(root) {                       /* root: the preview or the print area */
+  if (!root) return;
+  var box = document.createElement('div'); box.className = 'v90paper'; box.id = 'v155w'; box.style.cssText = 'position:fixed;left:-20000px;top:0;width:688px;visibility:hidden'; document.body.appendChild(box);
+  try {
+    /* letters have a fixed A4 height: a long one is made slightly smaller, a very long one goes on to the next page */
+    [].forEach.call(root.querySelectorAll('.d5noa'), function (el) {
+      var c = el.cloneNode(true); c.style.zoom = '1'; c.style.height = 'auto'; c.style.minHeight = '0'; c.style.overflow = 'visible'; box.innerHTML = ''; box.appendChild(c);
+      var full = 276 * 96 / 25.4, z = 1; if (c.offsetHeight <= full + 1) return;
+      while (z > .8) { z -= .02; c.style.width = 190 / z + 'mm'; if (c.offsetHeight * z <= full) break; }
+      if (c.offsetHeight * z <= full) { el.style.zoom = z.toFixed(2); el.style.width = (190 / z).toFixed(1) + 'mm'; el.style.height = (276 / z).toFixed(1) + 'mm'; }
+      else { el.style.height = 'auto'; el.style.minHeight = '276mm'; el.style.overflow = 'visible'; } });
+    /* slips and forms that spill a few lines on a second page */
+    if (root.id === 'printArea' && root.querySelectorAll('.k5').length === 1) {
+      var k = root.querySelector('.k5'), c2 = root.firstElementChild.cloneNode(true); box.innerHTML = ''; box.appendChild(c2); c2.style.padding = '0'; c2.style.maxWidth = 'none';
+      var page = 269 * 96 / 25.4 - 6, h = c2.offsetHeight; if (h > page && h * .84 <= page) { var s = Math.max(.84, page / h - .01); k.style.zoom = s.toFixed(3); } }
+  } catch (e) {}
+  box.parentNode.removeChild(box);
+}
+/* PDF copies and PDF attachments: every letter, PO page and RFQ page is drawn by itself, 10 mm edge (14 mm for the forms), same as the printout.
+   A page that is a little too long is made slightly smaller; a longer one is cut between lines, never through them. */
+function v155Pdf(lib, html, land) {
+  var W = land ? 277 : 190, Hm = land ? 190 : 277, box = document.createElement('div'), css = '<style>.v155pdf,.v155pdf *{zoom:1!important}.v155pdf{background:#fff;color:#000;color-scheme:light;box-sizing:border-box;padding:0 4mm}.v155pdf.w{padding:0}.v155pdf .d5noa,.v155pdf .d5pg{margin:0!important;box-shadow:none!important;height:auto!important;overflow:visible!important;min-height:276mm}.v155pdf .mm-paper,.v155pdf .hd-paper{width:auto!important;max-width:none!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;box-shadow:none!important}.v155pdf .mm-ft{position:static!important;margin-top:18px}.v155pdf td,.v155pdf th{white-space:normal;overflow-wrap:break-word}.v155pdf .rq-sp{display:block!important;height:auto!important;min-height:86px}.v155pdf .rq-sp>*{visibility:visible!important}</style>';
+  box.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + W + 'mm;background:#fff'; box.innerHTML = '<div>' + html + '</div>'; document.body.appendChild(box);
+  var src = box.firstChild, kp = src.querySelector('style[data-kpdf]'), known = src.querySelector('.d5noa,.d5pg,.rq-doc,.k5,.slip'), head = kp && !known ? kp.outerHTML : '', P = [], drop = kp && kp.parentNode.removeChild(kp), txt = function (e) { var c = e.cloneNode(true); [].forEach.call(c.querySelectorAll('style,.rq-fix'), function (x) { x.parentNode.removeChild(x); }); return c.textContent.replace(/\s+/g, ''); };
+  var rq = function (el) { var fx = el.querySelector('.rq-sp'), body = el.querySelector('.rq-wrap>tbody>tr>td'), seg = [[]]; [].forEach.call(body.childNodes, function (n) { if (n.nodeType === 1 && n.matches('.rq-br')) seg.push([]); else seg[seg.length - 1].push(n); });
+    seg.forEach(function (ns) { P.push('<div class="rq-doc">' + fx.outerHTML + ns.map(function (n) { return n.outerHTML || esc(n.nodeValue || ''); }).join('') + '</div>'); }); };
+  var U = [].filter.call(src.querySelectorAll('.d5noa,.d5pg,.rq-doc,.mm-paper,.hd-paper'), function (e) { return !e.parentNode.closest('.d5noa,.d5pg,.rq-doc,.mm-paper,.hd-paper'); });
+  if (U.length && U.map(txt).join('').length === txt(src).length) U.forEach(function (e) { if (e.matches('.rq-doc') && e.querySelector('.rq-wrap .rq-sp')) rq(e); else P.push(e.outerHTML); }); else P.push(src.innerHTML);
+  var clean = function () { if (box.parentNode) box.parentNode.removeChild(box); }, pdf = null, n = 0;
+  var add = function (cv, h) { pdf.addPage('a4', land ? 'landscape' : 'portrait'); var k = Math.min(1, Hm / h); pdf.addImage(cv.toDataURL('image/jpeg', .95), 'JPEG', 10 + W * (1 - k) / 2, 10, W * k, h * k); n++; };
+  var one = function (h) {
+    box.innerHTML = '<div class="v90paper v155pdf' + (/^<div class="d5/.test(h) ? ' w' : '') + '" style="width:' + W + 'mm">' + head + css + h + '</div>'; var el = box.firstChild;
+    return Promise.all([].map.call(el.querySelectorAll('img'), function (im) { return im.decode ? im.decode().catch(function () {}) : 0; })).then(function () {
+      var r0 = el.getBoundingClientRect(), mm = 25.4 / 96 * (W * 96 / 25.4 / r0.width), tot = r0.height * mm, cut = [].map.call(el.querySelectorAll('tr,p,li,h1,h2,h3,.k5f,.k5 div'), function (x) { return (x.getBoundingClientRect().top - r0.top) * mm; }).sort(function (a, b) { return a - b; });
+      var W1 = lib().set({ margin: 10, pagebreak: { mode: [] }, html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff' }, jsPDF: { unit: 'mm', format: 'a4', orientation: land ? 'landscape' : 'portrait' } }).from(el);
+      return W1.toCanvas().get('canvas').then(function (cv) {
+        var go = function () { var H = cv.height / cv.width * W; if (Math.abs(H - tot) > 4) tot = H; if (tot * .84 <= Hm) return add(cv, H);
+          var y = 0, guard = 0; while (y < H - 2 && guard++ < 40) { var lim = y + Hm, to = H; if (lim < H) { var c = cut.filter(function (v) { return v > y + Hm * .5 && v <= lim; }); to = c.length ? c[c.length - 1] : lim; }
+            var k = cv.width / W, t = document.createElement('canvas'); t.width = cv.width; t.height = Math.max(1, Math.round((to - y) * k)); var g = t.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, t.width, t.height); g.drawImage(cv, 0, -Math.round(y * k)); add(t, to - y); y = to; } };
+        if (pdf) return go(); return lib().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: land ? 'landscape' : 'portrait' } }).from('<div>.</div>').toPdf().get('pdf').then(function (d) { pdf = d; go(); }); }); });
+  };
+  return P.reduce(function (q, h) { return q.then(function () { return one(h); }); }, Promise.resolve()).then(function () { while (pdf.internal.getNumberOfPages() > n) pdf.deletePage(1); clean(); return String(pdf.output('datauristring')).split(',')[1]; }, function (e) { clean(); throw e; });
+}
+printSlip = (function (orig) { return function (html, after) { var pr = window.print; if (!html) return;
+  window.print = function () { window.print = pr; v155Fit($('printArea')); return pr.call(window); };
+  try { return orig.call(this, html, after); } finally { window.print = pr; } }; })(printSlip);
+v90OpenPv = (function (orig) { return function () { var r = orig.apply(this, arguments), L = document.querySelectorAll('.v90pv'); v155Fit(L[L.length - 1]); return r; }; })(v90OpenPv);
+
+/* Word has no grids: the form is drawn off the screen, then every side-by-side part becomes a table with the same widths and looks */
+function v155Word(html) {
+  var box = document.createElement('div'); box.id = 'v155w'; box.className = 'v90paper'; box.style.cssText = 'position:fixed;left:-20000px;top:0;width:688px;background:#fff;color:#000;color-scheme:light'; box.innerHTML = html; document.body.appendChild(box);
+  var pt = function (v) { return (parseFloat(v) * .75).toFixed(1) + 'pt'; }, px = function (v) { return parseFloat(v) || 0; }, clear = function (c) { return !c || c === 'transparent' || /, 0\)$/.test(c); };
+  var hex = function (c) { var m = String(c).match(/[\d.]+/g); return m ? '#' + m.slice(0, 3).map(function (n) { return ('0' + Math.round(+n).toString(16)).slice(-2); }).join('') : c; };
+  var bord = function (cs) { return ['top', 'right', 'bottom', 'left'].map(function (s) { var w = px(cs.getPropertyValue('border-' + s + '-width')), t = cs.getPropertyValue('border-' + s + '-style'); return w && t !== 'none' ? 'border-' + s + ':' + Math.max(.5, w * .75).toFixed(1) + 'pt ' + t + ' ' + hex(cs.getPropertyValue('border-' + s + '-color')) + ';' : ''; }).join(''); };
+  var font = function (cs) { return 'font-family:' + cs.fontFamily.replace(/"/g, "'") + ';font-size:' + pt(cs.fontSize) + ';font-weight:' + (+cs.fontWeight >= 600 ? 'bold' : 'normal') + ';font-style:' + cs.fontStyle + ';color:' + hex(cs.color) + ';' + (/underline/.test(cs.textDecorationLine) ? 'text-decoration:underline;' : ''); };
+  var pad = function (cs) { return 'padding:' + [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(pt).join(' ') + ';'; };
+  var mar = function (cs) { return 'margin:' + [cs.marginTop, cs.marginRight, cs.marginBottom, cs.marginLeft].map(pt).join(' ') + ';'; };
+  var TB = 'border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0;';
+  var block = function (cs) { return !/^inline/.test(cs.display); };
+  var ins = function (cs) { return px(cs.paddingLeft) + px(cs.paddingRight) + px(cs.borderLeftWidth) + px(cs.borderRightWidth); }, alg = function (n, cs) { return cs.textAlign === 'justify' && [].some.call(n.children, function (c) { return c.tagName === 'BR'; }) ? 'left' : cs.textAlign; };
+  function kids(el) { return [].map.call(el.childNodes, function (n) { return conv(n); }).join(''); }
+  function rows(el) {                          /* children side by side -> one table per line of them */
+    var R = [], box0 = el.getBoundingClientRect(), cs = getComputedStyle(el), L = [].filter.call(el.children, function (c) { var r = c.getBoundingClientRect(); return r.width && getComputedStyle(c).display !== 'none'; });
+    L.forEach(function (c) { var r = c.getBoundingClientRect(), last = R[R.length - 1]; if (last && r.left >= last.right - 1 && r.top < last.bottom - 1) { last.c.push([c, r]); last.right = r.right; last.bottom = Math.max(last.bottom, r.bottom); } else R.push({ c: [[c, r]], right: r.right, bottom: r.bottom }); });
+    return R.map(function (q, i) { var gap = i ? q.c[0][1].top - R[i - 1].bottom : 0;
+      return (gap > 2 ? '<p style="margin:0;font-size:1pt;line-height:' + pt(gap) + '">&nbsp;</p>' : '') + (q.c.length === 1 ? conv(q.c[0][0]) : '<table width="' + Math.round(box0.width - ins(cs)) + '" cellspacing="0" cellpadding="0" style="width:' + pt(box0.width - ins(cs)) + ';table-layout:fixed;' + TB + '"><tr>' + q.c.map(function (x, j) { var n = q.c[j + 1], w = (n ? n[1].left : box0.right - px(cs.paddingRight) - px(cs.borderRightWidth)) - (j ? x[1].left : box0.left + px(cs.paddingLeft) + px(cs.borderLeftWidth)), cc = getComputedStyle(x[0]), end = !n && /between/.test(cs.justifyContent); if (j && !n) w += 6; if (n && j === q.c.length - 2) w -= 6;
+        var inner = /flex|grid/.test(cc.display) && x[0].children.length > 1 ? rows(x[0]) : /^(IMG|svg|TABLE)$/i.test(x[0].tagName) ? conv(x[0]) : kids(x[0]);
+        return '<td width="' + Math.round(w) + '"' + one(x[0]) + ' valign="top" style="width:' + pt(w) + ';' + font(cc) + bord(cc) + pad(cc) + (clear(cc.backgroundColor) ? '' : 'background:' + hex(cc.backgroundColor) + ';') + 'text-align:' + (end ? 'right' : cc.textAlign) + '">' + cell(inner, end ? 'right' : cc.textAlign) + '</td>'; }).join('') + '</tr></table>'); }).join('');
+  }
+  /* text in a cell goes in its own paragraph with no spacing, and what fits on one line stays on one line */
+  function cell(h, al) { return /<(p|div|table|ul|ol|br clear)\b/.test(h) ? h : '<p style="margin:0;text-align:' + al + '">' + (h || '&nbsp;') + '</p>'; }
+  function one(el) { var h = el.offsetHeight, w = el.style.whiteSpace; el.style.whiteSpace = 'nowrap'; var k = el.offsetHeight === h; el.style.whiteSpace = w; return k ? ' nowrap' : ''; }
+  var first = 1, seen = 0;
+  function conv(n) {
+    if (n.nodeType === 3) { if (n.nodeValue.trim() && !n.parentNode.closest('.rq-fix')) seen = 1; var t = n.nodeValue, u = n.parentNode && getComputedStyle(n.parentNode).textTransform; return esc(u === 'uppercase' ? t.toUpperCase() : t); }
+    if (n.nodeType !== 1) return ''; var g = n.tagName.toLowerCase(), cs = getComputedStyle(n); if (g === 'style' || g === 'script' || cs.display === 'none') return ''; if (g === 'br') return '<br>'; if (n.matches('.rq-sp')) return ''; if (n.matches('.rq-wrap')) return kids(n.tBodies[0].rows[0].cells[0]);
+    if (g === 'img') return '<img src="' + esc(n.getAttribute('src') || '') + '" width="' + Math.round(n.getBoundingClientRect().width) + '" height="' + Math.round(n.getBoundingClientRect().height) + '">'; if (g === 'svg') return n.outerHTML;
+    var paper = n.matches('.d5noa,.d5pg,.mm-paper'), brk = (paper && !first) || (/page|always/.test(cs.breakBefore) && seen) ? '<br clear="all" style="page-break-before:always">' : ''; if (paper) first = 0;
+    if (/^(table|thead|tbody|tfoot|tr|td|th|ul|ol|li)$/.test(g)) { var a = ['colspan', 'rowspan'].map(function (k) { return n.getAttribute(k) ? ' ' + k + '="' + n.getAttribute(k) + '"' : ''; }).join(''), wd = '';
+      if (/^t[dh]$/.test(g)) { wd = 'width:' + pt(n.getBoundingClientRect().width) + ';vertical-align:' + (/top|middle|bottom/.test(cs.verticalAlign) ? cs.verticalAlign : 'middle') + ';' + bord(cs) + pad(cs); }
+      var st = g === 'table' ? 'width:' + pt(n.getBoundingClientRect().width) + ';' + TB + mar(cs) + bord(cs) : g === 'tr' ? 'height:' + pt(n.getBoundingClientRect().height) + ';' : /^(thead|tbody|tfoot)$/.test(g) ? '' : wd + font(cs) + 'text-align:' + cs.textAlign + ';' + (g === 'li' ? mar(cs) : '') + (clear(cs.backgroundColor) ? '' : 'background:' + hex(cs.backgroundColor) + ';');
+      return brk + '<' + g + a + (/^(table|td|th)$/.test(g) ? ' width="' + Math.round(n.getBoundingClientRect().width) + '"' : '') + (g === 'table' ? ' cellspacing="0" cellpadding="0"' : '') + ' style="' + st + '">' + (/^t[dh]$/.test(g) ? cell(kids(n), cs.textAlign) : kids(n)) + '</' + g + '>'; }
+    if (!block(cs)) { var w0 = n.getBoundingClientRect().width; if (/inline-block/.test(cs.display) && !n.textContent.trim() && px(cs.borderBottomWidth)) return new Array(Math.max(6, Math.round(w0 / 5))).join('_');
+      return '<span style="' + font(cs) + (clear(cs.backgroundColor) ? '' : 'background:' + hex(cs.backgroundColor) + ';') + '">' + kids(n) + '</span>'; }
+    var side = /flex|grid/.test(cs.display) && n.children.length > 1 && ![].some.call(n.childNodes, function (x) { return x.nodeType === 3 && x.nodeValue.trim(); }), body = side ? rows(n) : kids(n);
+    var b = bord(cs), bg = !clear(cs.backgroundColor) && hex(cs.backgroundColor) !== '#ffffff';
+    if (!paper && (b || bg)) { if (!n.textContent.trim() && !n.children.length && n.getBoundingClientRect().height < 4) return '<p style="margin:0;font-size:1pt;line-height:3pt;' + b + '">&nbsp;</p>';
+      var top = px(cs.marginTop); return brk + (top > 1 ? '<p style="margin:0;font-size:1pt;line-height:' + pt(top) + '">&nbsp;</p>' : '') + '<table width="' + Math.round(n.getBoundingClientRect().width) + '" cellspacing="0" cellpadding="0" style="width:' + pt(n.getBoundingClientRect().width) + ';' + TB + '"><tr><td width="' + Math.round(n.getBoundingClientRect().width) + '" style="' + font(cs) + b + pad(cs) + (bg ? 'background:' + hex(cs.backgroundColor) + ';' : '') + 'text-align:' + cs.textAlign + '">' + cell(body, cs.textAlign) + '</td></tr></table>'; }
+    var tg = /<(p|div|table|ul|ol|br clear)\b/.test(body) ? 'div' : 'p'; return brk + '<' + tg + ' style="' + font(cs) + (paper ? '' : mar(cs) + pad(cs)) + 'text-align:' + alg(n, cs) + ';line-height:' + (cs.lineHeight === 'normal' ? 'normal' : pt(cs.lineHeight)) + '">' + body + '</' + tg + '>';
+  }
+  try { var P = box.querySelector('.d5noa,.mm-paper'), pc = P && getComputedStyle(P), side = P ? Math.max(12, (210 - (P.getBoundingClientRect().width - ins(pc)) * 25.4 / 96) / 2).toFixed(0) : 14;
+    return { m: P ? '12mm ' + side + 'mm 10mm' : '14mm', h: kids(box) }; } finally { box.parentNode.removeChild(box); }
+}
+v5Doc = (function (orig) { return function (html, name) {
+  html = String(html || ''); if (/class="d5(pg|noa)"/.test(html) && !/k60l/.test(html)) return orig.apply(this, arguments);   /* the PO / JO and the SVP notice of award already keep their look */
+  var out, W; try { W = v155Word(html), out = W.h; } catch (e) { return orig.apply(this, arguments); }
+  var h = '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8"><style>@page WordSection1{size:210mm 297mm;margin:' + W.m + '}div.WordSection1{page:WordSection1}p,div,td,th,li{margin:0;mso-margin-top-alt:0;mso-margin-bottom-alt:0}</style></head><body><div class="WordSection1">' + out + '</div></body></html>';
+  var b = new Blob(['\ufeff', h], { type: 'application/msword' }), a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name + '.doc'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.parentNode.removeChild(a); }, 800);
+}; })(v5Doc);
+</script><!--/v155papers-->
 </body>
 </html>
