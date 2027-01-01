@@ -925,7 +925,7 @@ var TRAN = {
   endorse: [{ doc: 'Endorsement memo', to: 'End-user', out: 'enduser' }, { doc: 'Endorsement memo', to: 'Inspection committee', out: 'inspection' }],
   twg: [SB_], recommend: [SB_],
   legal: [{ doc: 'Draft contract', to: 'Legal Office', out: 'out', back: 'back' }],
-  bacp: [SB_], noa: [{ doc: 'Notice of Award', to: 'HOPE', out: 'out', back: 'back' }], ovp: [{ doc: 'PO / JO and NTP', to: 'OVP', out: 'out', back: 'back' }],
+  bacp: [SB_], noa: [{ doc: 'Notice of Award', to: 'BAC Chair (recommendation)', out: 'out', back: 'back' }], ovp: [{ doc: 'PO / JO and NTP', to: 'OVP', out: 'out', back: 'back' }],
   perfection: [{ doc: 'Contract', to: 'HOPE', out: 'hope', back: 'approved' }],
   ntp: [{ doc: 'NTP', to: 'OVP', out: 'forwarded', back: 'back' }],
   aprapp: [{ doc: 'APR', to: 'Approving office', out: 'out', back: 'back' }],
@@ -17432,7 +17432,7 @@ function k64Pq(d, tab) { k64PR(d, 'twg', tab, { title: 'Post-qualification', cap
 /* ---- ⑥ Notice of Award and ⑨/⑩ Notice to Proceed: Prepare and route · Conformity ---- */
 function k64Conf(d, id, tab) { var ntp = id === 'ntp', FI = [];
   var F = k64PR(d, id, tab, { title: ntp ? 'Notice to Proceed' : 'Notice of Award', sub: ntp ? 'after the ' + (k64Tpl(d) === 'lov' ? 'JO' : 'PO / JO') : '', tabs: ['Prepare and route', 'Conformity'], pill: function (x) { return [ntp ? 'NTP no.' : 'NOA no.', x.docNo || 'given on save']; },
-    cap: ntp ? 'The Notice to Proceed is a template (HOPE signs · Head MSD recommends · supplier acknowledgment). Print ▾ only.' : 'The Notice of Award is a template (HOPE signs · BAC Chair recommends · Conforme). Print ▾ only.',
+    cap: ntp ? 'The Notice to Proceed is a template (HOPE signs · Head MSD recommends · supplier acknowledgment). Print ▾ only.' : 'The Notice of Award is prepared first and routed to the BAC Chair for signature as recommendation (HOPE signs · Conforme). Print ▾ only.',
     print: function (V, x) { var h = ntp ? k64LtrNtp(d, V, x.docNo) : k64LtrNoa(d, V, x.docNo); return k63Pv((ntp ? 'Notice to Proceed' : 'Notice of Award') + ' · PR ' + d.pr.PR_No, h, (x.docNo || (ntp ? 'NTP ' : 'NOA ') + d.pr.PR_No)); },
     result: function (V, x) { var w = k64Win(d); if (!V.via) V.via = 'KAIROS'; return k62Row('Date issued', k62Date('issued', V.issued)) + k64SendBody(V, k64Mail(d, ntp ? 'Notice to Proceed' : 'Notice of Award', x.docNo), w.s) + k62Row('Date conformed', k62Date('conformed', V.conformed)); },
     click: function (e, V, paint) { var x = k62M(d, id); k64SendClick(e, d, V, k64Mail(d, ntp ? 'Notice to Proceed' : 'Notice of Award', x.docNo), k64Win(d).id, FI, paint); },
