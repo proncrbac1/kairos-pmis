@@ -7155,6 +7155,19 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .kd .kdx{font:inherit;width:100%;border:1px solid #cfd6e0;border-radius:6px;padding:6px 10px;margin-top:4px}
 .kd .kdx:focus{outline:2px solid #1d4ed8;outline-offset:0;border-color:#1d4ed8}
 
+.d5noa.k60l{display:flex;flex-direction:column;font-size:12pt;line-height:1.15}
+.k60l .k60b{flex:1}
+.k60l p{margin:0 0 11pt;text-align:justify}.k60l li{text-align:justify}.k60l ol{margin:0 0 11pt;padding-left:20pt}
+.k60l .k60dt{margin:10pt 0 44pt}
+.k60l table.k60mt{border-collapse:collapse}.k60l .k60mt td{border:0;padding:0 3pt;vertical-align:top}.k60l .k60mt tr+tr td{padding-top:22pt}.k60l .k60mt .k{width:62pt;font-weight:bold}.k60l .k60mt .c{width:10pt;font-weight:bold}
+.k60l .k60rule{border-top:1.5px solid #000;margin:5pt 0 11pt}
+.k60l table.k60dl{border-collapse:collapse;margin:0 0 11pt 20pt}.k60l .k60dl td{border:0;padding:0 5pt 0 0;vertical-align:top}.k60l .k60dl td:first-child{white-space:nowrap}.k60l .k60dl td.cl{width:10pt}
+.k60l .k60att{margin-top:14pt;font-size:11pt}
+.k60l table.k60ack{width:100%;border-collapse:collapse;margin-top:8pt;border:.5px solid #888;font-size:10.5pt}.k60l .k60ack td{padding:3pt 6pt;border-bottom:.5px solid #888}.k60l .k60ack tr:first-child td{text-align:center}
+.k60l table.k60lt{width:100%;border-collapse:collapse;margin-top:4pt}.k60l .k60lt th,.k60l .k60lt td{border:1px solid #000;padding:3pt 5pt;font-size:11pt;vertical-align:top}.k60l .k60lt th{text-align:center}
+.k60l .k60ft{display:flex;align-items:center;gap:8pt;border-top:1px solid #000;padding:3pt 0 5mm;font:7pt Arial,sans-serif;color:#444}.k60l .k60tv{border:1px dashed #9AA7B5;color:#9AA7B5;padding:2pt 5pt;text-align:center;line-height:1.1}
+.k60l td,.k60l th{font-family:inherit;color:#000}.k60l .k60mt td,.k60l .k60dl td{font-size:11.5pt;background:none}.k60l .k60lt th{color:#000;font-weight:bold;background:none;font-size:10.5pt}
+
 </style>
 </head>
 <body>
@@ -16819,11 +16832,100 @@ call = (function (orig) { return function (fn) {
 /* v123b: AOC remarks per the approved rules (no "Responsive"); certification centered. */
 v8rmk = function (q, i, n, ABC) { var a = q.on ? Number(q.amount) || 0 : 0; if (!a) return 'No quote submitted.';
   var over = a > ABC ? ' Beyond the Approved Budget for the Contract.' : '';
-  if (n === 1) return 'Single Calculated Quotation.' + over;
-  if (i === 0) return 'Lowest Calculated Quotation.' + over;
-  if (i === n - 1) return 'Highest quoted price.' + over;
-  var o = i + 1; return o + (o === 2 ? 'nd' : o === 3 ? 'rd' : 'th') + ' Lowest quoted price.' + over; };
+  if (n === 1) return 'Single Calculated Quotation' + (over ? '.' + over : '');
+  if (i === 0) return 'Lowest Calculated Quotation' + (over ? '.' + over : '');
+  if (i === n - 1) return 'Highest quoted price' + (over ? '.' + over : '');
+  var o = i + 1; return o + (o === 2 ? 'nd' : o === 3 ? 'rd' : 'th') + ' Lowest quoted price' + (over ? '.' + over : ''); };
 v8Paper = (function (orig) { return function () { return String(orig.apply(this, arguments)).replace('<tr style="height:40px"><td colspan="11">', '<tr style="height:40px"><td colspan="11" style="text-align:center">'); }; })(v8Paper);
+
+/* ============ v124 stage 2 prints (approved 28 Dec): one letter look (v117), COA letter (v113b),
+   SNOD/SNOSS endorsements, SPAF / food tasting endorsement, AOC certification wordings (v114). ============ */
+function k60Lh() { return '<table class="lh"><tr><td style="width:46%"><span class="lg">PhilHealth<br>logo</span><span class="lg">Bagong<br>Pilipinas</span></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table><div style="border-top:1px solid #000;margin-top:4pt"></div>'; }
+function k60Ft() { return '<div class="k60ft"><span class="k60tv">TÜV<br>ISO 9001</span><span>PhilHealth Regional Office NCR · Procurement Unit</span></div>'; }
+function k60Who(o, dflt) { return o && o.name ? '<b>' + esc(String(o.name).toUpperCase()) + '</b><br>' + esc(o.title || dflt || '') : '<b>[NAME]</b><br>' + esc(dflt || ''); }
+/* o: { date, dateRow, to:{name,title}, toD, thru:{...}, thruD, from:{...}, fromD, subj, open, rows:[[k,v]], body (html), att:[...], ack (html) } */
+function k60Memo(o) {
+  var hd = [['FOR', k60Who(o.to, o.toD)]];
+  if (o.thru) hd.push(['THRU', k60Who(o.thru, o.thruD)]);
+  hd.push(['FROM', k60Who(o.from, o.fromD || 'Head, Procurement Unit') + '<br>PRO NCR']);
+  if (o.dateRow) hd.push(['DATE', '<b>' + esc(o.date) + '</b>']);
+  hd.push(['SUBJECT', '<b>' + o.subj + '</b>']);
+  return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + (o.dateRow ? '<div style="height:14pt"></div>' : '<p class="k60dt">' + esc(o.date) + '</p>') +
+    '<table class="k60mt">' + hd.map(function (r) { return '<tr><td class="k">' + r[0] + '</td><td class="c">:</td><td>' + r[1] + '</td></tr>'; }).join('') + '</table><div class="k60rule"></div>' +
+    (o.open ? '<p>' + o.open + '</p>' : '') +
+    (o.rows ? '<table class="k60dl">' + o.rows.map(function (r) { return '<tr><td>' + r[0] + '</td><td class="cl">:</td><td>' + (r[1] ? esc(r[1]) : '<span class="mm-ln" style="min-width:220px"></span>') + '</td></tr>'; }).join('') + '</table>' : '') +
+    (o.body || '') + (o.att && o.att.length ? '<div class="k60att"><b>Attachment(s):</b><br>' + o.att.join('<br>') + '</div>' : '') + (o.ack || '') + '</div>' + k60Ft() + '</div>';
+}
+function k60Date(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? MONTHS[Number(m[2]) - 1] + ' ' + Number(m[3]) + ', ' + m[1] : ''; }
+var K60_ACK = '<table class="k60ack"><tr><td colspan="2"><b>ACKNOWLEDGMENT OF RECEIPT</b></td></tr><tr><td>Received by / Office: ______________________</td><td>Date / Time: ________________</td></tr></table>';
+
+/* ---- SNOD / SNOSS endorsements (to the end-user; request for inspection) ---- */
+memoDoc = function (d, to) {
+  var F = memoFacts(d);
+  if (!F.no || !d.ms.some(function (x) { return x.id === 'snod' && x.done; })) { notify('w', 'Record the ' + (F.kind || 'SNOD / SNOSS') + ' first', 'The memos use its number, date and place.'); return ''; }
+  var ic = to === 'ic', sv = SVC_ASK[F.type] || SVC_ASK['Other services'], nf = F.svc ? 'Supplier’s Notice of Service Schedule (SNOSS)' : 'Supplier’s Notice of Delivery (SNOD)';
+  var rows = [['Contract No.', F.contract], ['Project / Particulars', F.p.Particulars], ['Supplier', F.supplier], ['End-user', [F.p.Office, F.p.End_User].filter(Boolean).join(' · ')],
+    [F.svc ? 'Intended service date and time' : 'Intended delivery', F.when], [ic ? 'Location' : F.svc ? sv[0] : 'Location', F.place]];
+  var body = ic ? '<p>The Committee is requested to undertake the necessary preparations for inspection in accordance with the applicable contract specifications and established inspection procedures.</p><p>Coordinate directly with the end-user and supplier using the contact details provided in the attached notice.</p>'
+    : '<p>Your office is requested to ' + (F.svc ? sv[1] : 'prepare the appropriate storage area, arrange the required gate pass, and coordinate delivery access and unloading requirements, as applicable.') + '</p><p>Coordinate directly with the supplier’s authorized representative using the contact details indicated in the attached notice. Communicate any changes affecting inspection to the concerned Inspection Committee.</p>';
+  return k60Memo({ date: k60Date(todayISO()), to: ic ? F.m.ic : F.m.head, toD: ic ? 'Chairperson, Inspection Committee' : 'Head, ' + (F.p.End_User || 'End-user'), from: F.m.from,
+    subj: ic ? 'REQUEST FOR INSPECTION' : F.svc ? 'ENDORSEMENT OF SUPPLIER’S SERVICE SCHEDULE' : 'ENDORSEMENT OF SUPPLIER’S NOTICE OF DELIVERY',
+    open: ic ? 'Respectfully endorsed is the attached ' + F.kind + ' for the necessary coordination and preparation of ' + (F.svc ? 'inspection or verification of the contracted services' : 'physical inspection of the goods') + ' covered by the following procurement transaction:'
+      : 'Respectfully endorsed is the attached ' + nf + ' covering the following procurement transaction:',
+    rows: rows, body: body + '<p>For appropriate action.</p>', att: [nf + ' · ' + esc(F.no)].concat(ic ? ['Applicable contract specifications'] : []) });
+};
+
+/* ---- SPAF / food tasting endorsement to the end-user (v117) ---- */
+v90hLetter = (function (orig) { return function (d, R, c, k) {
+  if (k !== 'el') return orig.apply(this, arguments);
+  var p = d.pr, ft = R.kind === 'ft', m = (memoFacts(d).m) || {}, by = k60Date(addWorkdays(todayISO(), 3));
+  var rows = [['Purchase Request No.', p.PR_No], ['Procurement project', p.Particulars || ''], ['Supplier', c.supplierName || ''], [ft ? 'Form No.' : 'SPAF Control No.', c.no || R.no || '']];
+  var note = '<p>This evaluation covers technical acceptability only. It is not an approval of award or an authority to start ' + (ft ? 'the service' : 'production or delivery') + ', unless the procurement documents provide otherwise.</p>';
+  if (ft) return k60Memo({ date: k60Date(todayISO()), to: m.head, toD: 'Head, ' + (p.End_User || 'End-user'), from: m.from, subj: 'ENDORSEMENT FOR FOOD TASTING (PRE-AWARD TECHNICAL VERIFICATION)',
+    open: 'Respectfully endorsed for your evaluation is the food tasting of the supplier’s proposed menu:', rows: rows.concat([['Date and time', c.ftWhen || ''], ['Venue', c.ftWhere || '']]),
+    body: '<p>Your office is requested to:</p><ol><li>Attend, or send a representative to, the food tasting on the scheduled date;</li><li>Evaluate the menu against the approved menu and terms of reference (taste, quality, presentation, portion and hygiene), and mark the result (acceptable, for revision or not acceptable) in the attached form, with any required changes; and</li><li>Sign the form and return it to the Procurement Unit on or before ' + by + '.</li></ol>' + note,
+    att: ['Pre-Award Technical Verification Form (food tasting), and approved menu / terms of reference'], ack: K60_ACK });
+  return k60Memo({ date: k60Date(todayISO()), to: m.head, toD: 'Head, ' + (p.End_User || 'End-user'), from: m.from, subj: 'ENDORSEMENT OF SUPPLIER’S SAMPLE / PROOF FOR EVALUATION (SPAF)',
+    open: 'Respectfully endorsed for your technical evaluation is the supplier’s sample/proof, documented under the attached SPAF:', rows: rows,
+    body: '<p>Your office is requested to:</p><ol><li>Evaluate the sample/proof against the approved specifications or layout/design, and mark the result in the SPAF (acceptable, for revision or not acceptable), with any required corrections;</li><li>Sign the SPAF and return it, with the sample/proof where applicable, to the Procurement Unit on or before ' + by + '; and</li><li>Coordinate with the Procurement Unit before any sample/proof is returned to the supplier.</li></ol>' + note,
+    att: ['SPAF, supplier’s sample/proof, and technical specifications / approved layout or design'], ack: K60_ACK });
+}; })(v90hLetter);
+
+/* ---- COA transmittal letter (v113b: FOR / FROM / DATE / SUBJECT, PO/JO table) ---- */
+k59Letter = function (d, V) {
+  var p = d.pr, sg = d.coaSig || {}, to = d.coaTo || {}, F = (function () { try { var aw = (d.ms || []).filter(function (x) { return x.id === 'award'; })[0]; return aw ? v5Facts(d, aw.values || {}) : null; } catch (e) { return null; } })();
+  var no = F ? (F.po || '') : contractNo(d), sup = F ? F.supName : memoFacts(d).supplier;
+  return k60Memo({ dateRow: true, date: k60Date(V.prepared || todayISO()) || '_______________', to: to.name ? to : null, toD: to.title || 'Audit Team Leader, COA', from: sg.name ? sg : null, fromD: sg.title || 'Head, Procurement Unit',
+    subj: 'COPY OF PURCHASE ORDER / JOB ORDER', open: 'Respectfully transmitting to your office the copies of Purchase Order and other pertinent documents for the procurement made by PRO-NCR and Rizal.',
+    body: '<table class="k60lt"><tr><th style="width:28%">PURCHASE ORDER<br>NO. / JOB ORDER NO.</th><th>ITEMS</th><th style="width:32%">SUPPLIER</th></tr><tr><td>' + esc(no || '') + '</td><td>' + esc(String(p.Particulars || '').toUpperCase()) + '</td><td><b>' + esc(String(sup || '').toUpperCase()) + '</b></td></tr></table>' });
+};
+
+/* ---- AOC certification (v114 wordings), by ABC ---- */
+v8Paper = (function (orig) { return function (p, R, n, ABC, dPrep, f) {
+  var h = String(orig.apply(this, arguments)).replace(/<tr style="height:40px"><td colspan="11"[^>]*>[\s\S]*?<\/td><\/tr>/, '');
+  var pv = {}; try { ((S.det.assess || {}).ms || []).forEach(function (x) { if (x.id === 'posting') pv = x.values || {}; }); } catch (e) {}
+  var a = pv.publish || pv.posted, b = pv.deadline;
+  var cert = Number(ABC) < 200000 ? 'This is to certify the quotations above are existing and the lowest prevailing rate in the market submitted by suppliers of known qualifications. The Approved Budget for the Contract (ABC) is below to Php 200,000.00, thus, posting requirement shall not be applicable under Rule No. IV - Section 34 - Small Value Procurement Guidelines of the IRR of RA 12009'
+    : 'This is to certify that the above requested items have been posted in PHILGEPS (per IRR of RA 12009 | RuleNo. IV | Section 34) from ' + (a ? k60Date(a) : '__________') + ' to ' + (b ? k60Date(b) : '__________') + ' and that the above quotations are existing and lowest prevailing in the market.';
+  var i = h.lastIndexOf('</table></div>'); if (i < 0) return h;
+  return h.slice(0, i) + '<tr style="height:40px"><td colspan="11" style="text-align:center;white-space:normal">' + cert + '</td></tr>' + h.slice(i);
+}; })(v8Paper);
+
+/* ---- Food Tasting Evaluation Form (v118): own wording, evaluation details, freshness row ---- */
+K57_FT_CK = ['Taste and flavor', 'Freshness and quality of ingredients', 'Menu items as approved', 'Portion size / serving', 'Presentation', 'Temperature at serving', 'Packaging, utensils and labeling (if applicable)', 'Hygiene and food handling', 'Compliance with Technical specification'];
+k57L = (function (orig) { return function () { var L = orig.apply(this, arguments); if (K57K !== 'ft') return L;
+  L.find = [['r', 'RESPONSIVE', 'the menu presented for evaluation complies with the approved menu and Technical Specifications and is recommended for further procurement processing.'],
+    ['m', 'RESPONSIVE SUBJECT TO MINOR CHANGES', 'the menu substantially complies with the approved menu and Technical Specifications. Minor changes (such as seasoning, portion or presentation) may be required, provided they do not materially alter the Technical Requirements of the procurement.'],
+    ['n', 'NON-RESPONSIVE', 'the menu failed to comply with one or more mandatory Technical Specifications, and is therefore recommended for disqualification from further evaluation.']];
+  var R0 = L.recs; L.recs = function (st) { return R0(st).map(function (r) { return [r[0], r[0] === 'rv' ? 'Require re-evaluation of the revised menu' : r[1]]; }); };
+  L.obj = 'menu presented'; return L; }; })(k57L);
+k57Paper = (function (orig) { return function (d, R, c, ci) { var h = String(orig.apply(this, arguments)); if (K57K !== 'ft') return h;
+  var bx = function (on) { return on ? '\u2612' : '\u2610'; }, row = function (a, b) { return '<tr><td style="width:38%">' + a + '</td><td>' + b + '</td></tr>'; };
+  var sec2 = '<div class="sc">II. MENU EVALUATION DETAILS</div><table><tr><th>Particulars</th><th>Details</th></tr>' + row('Date and time of evaluation', v5mdy(c.received) || '') + row('Venue', esc(c.venue || '')) +
+    row('Menu set evaluated', ['Set A', 'Set B', 'Set C'].map(function (t) { return bx(c.menuSet === t) + ' ' + t; }).join(' &nbsp; ') + ' &nbsp; (per the approved menu)') + row('Number of evaluators', esc(c.nEval || '')) + row('Evaluators', c.evaluated ? esc(c.evalBy || '') : '') + '</table>';
+  return h.replace('SPAF NO.', 'FORM NO.').replace('SPAF-(on save)', 'FT-(on save)').replace(' · Annex B', '').replace('Technical Responsiveness Evaluation', 'Pre-Award Technical Verification')
+    .replace(/<div class="sc">II\. SAMPLE \/ PROOF SUBMISSION<\/div><table>[\s\S]*?<\/table>/, sec2)
+    .replace('that the menu presented has been evaluated', 'that the menu presented has been evaluated'); }; })(k57Paper);
 
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
