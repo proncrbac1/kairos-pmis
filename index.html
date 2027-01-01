@@ -18509,6 +18509,8 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
  .mw-two{grid-template-columns:minmax(0,1fr)}.mw-two .mw-right{display:none}.mw-two.open .mw-left{display:none}.mw-two.open .mw-right{display:flex}
  .mw .mw-back{display:block;height:36px}.mw .mw-x{display:none}.mw .mw-srch{font-size:16px;height:36px}.mw .mw-it{padding:12px}.mw .mw-btn{height:36px}.mw-next .mw-btn{flex:1}.mw-det{padding:12px}.mw-trk li{font-size:9px}
 }
+#lkSide .mwmd{margin-left:auto;padding:0 6px;border-radius:9px;background:var(--warn-soft);color:var(--warn);font-size:10px;white-space:nowrap}
+body.lk-mini #lkSide .mwmd{display:none}
 </style>
 <script>
 /* KAIROS v148: My Work as a short list with the picked item beside it (approved mockup v146). It draws over the same tasks and opens the same windows. */
@@ -18522,7 +18524,7 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
   var badge = function (d) { return '<span class="mw-d ' + (d > 5 ? 'red' : d >= 3 ? 'am' : '') + '">' + dayTxt(d) + '</span>'; };
   var since = function (v) { return v ? short(v) : '—'; };
 
-  /* every line of My Work: PR tasks, papers with the RP, turnovers, master data warnings */
+  /* every line of My Work: PR tasks, papers with the RP, turnovers (procurement only) */
   function gather() {
     var out = [], slips = {}, T = kTasks();
     T.forEach(function (t) {
@@ -18538,10 +18540,6 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
     });
     if (k59IsPost()) S.reg.forEach(function (r) { if (r.Turn && r.Turn.h && !r.Turn.r && r.Status !== ST.CANC)
       out.push({ key: 'h|' + r.PR_No, kind: 'turn', r: r, no: r.PR_No, title: r.Particulars || '—', act: 'Receive', days: v92Days(r.Turn.h), mine: true, since: r.Turn.h, who: r.Turn.hb }); });
-    if (mdIsAdmin() && M.md) [['ppl', 'Processors and users'], ['org', 'Offices and end-users'], ['sig', 'Names and signatories'], ['misc', 'Fund, terms, holidays']].forEach(function (x) {
-      var keep = MD.d, n; MD.d = M.md; n = mdWarn(x[0]); MD.d = keep;
-      if (n) out.push({ key: 'm|' + x[0], kind: 'md', tab: x[0], title: x[1], act: 'Master data', warn: n, days: 0, mine: true });
-    });
     return out;
   }
   function tabs(all) {
@@ -18562,7 +18560,7 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
   var total = function (L) { return L.reduce(function (n, x) { return n + (x.kind === 'slips' ? x.count : 1); }, 0); };
 
   function item(x) {
-    var b = x.warn ? '<span class="mw-d am">' + x.warn + ' ⚠</span>' : x.kind === 'slips' ? '<span class="mw-d">' + x.count + '</span>' : x.kind === 'person' ? '' : badge(x.days);
+    var b = x.kind === 'slips' ? '<span class="mw-d">' + x.count + '</span>' : x.kind === 'person' ? '' : badge(x.days);
     return '<button type="button" class="mw-it' + (M.on === x.key ? ' on' : '') + '" data-mwk="' + esc(x.key) + '"><b>' + esc(x.no || x.title) + '</b>' + b +
       (x.no ? '<span class="a">' + esc(x.papers ? x.papers + ' · ' + x.title : x.title) + '</span>' : '') + '<span class="n">' + esc(x.act) + (x.kind === 'slips' ? ' · ' + x.count + ' PRs' : '') + '</span></button>';
   }
@@ -18589,7 +18587,6 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
       esc(x.kind === 'paper' ? [x.p.to, x.p.endUser].filter(Boolean).join(' · ') : x.no ? [r.Office, r.End_User, r.SubMode || r.Mode].filter(Boolean).join(' · ') : x.act) + '</p></div><button type="button" class="mw-x" data-mw="close" aria-label="Close">✕</button></div>';
     if (x.kind === 'slips') return h + '<div class="mw-rows">' + x.list.map(function (t, i) { return '<div><span class="t"><b>' + esc(t.r.PR_No) + '</b><br>' + esc(t.r.Particulars || '—') + '</span>' + badge(t.days) + btn('data-mwsub="' + i + '"', 'Print') + '</div>'; }).join('') + '</div>';
     if (x.kind === 'person') return h + '<div class="mw-rows">' + x.list.map(function (y, i) { return '<div><span class="t"><b>' + esc(y.no) + '</b> ' + esc(y.title) + '<br>' + esc(y.act) + '</span>' + badge(y.days) + btn('data-mwsub="' + i + '"', 'Open') + '</div>'; }).join('') + '</div>';
-    if (x.kind === 'md') return h + next('Next action', x.warn + (x.warn === 1 ? ' warning' : ' warnings'), btn('data-mw="go"', 'Open →', 1));
     if (x.kind === 'turn') { var hand = k59Hand(r.Turn);
       return h + next('Next action', 'Receive', btn('data-k59rcv="' + esc(x.no) + '"', 'Receive', 1) + btn('data-k59miss="' + esc(x.no) + '"', 'A paper is missing')) + stage(r) +
         dl([['From', x.who], ['Handed over', fmtDT(r.Turn.h)], ['Conforme', r.Turn.c ? fmtDate(r.Turn.c) + (hand && hand.txt ? ' · ' + hand.txt : '') : '']]); }
@@ -18635,13 +18632,12 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
     if (!x) return;
     if (x.kind === 'task') kwOpen(x.t);
     else if (x.kind === 'paper') v92Route(x.p.id);
-    else if (x.kind === 'md') kMaster(x.tab);
   }
   function click(e) {
     var t = e.target, b;
     if ((b = t.closest('[data-mwt]'))) { M.tab = +b.dataset.mwt; M.sel = null; M.closed = false; M.open = false; }
     else if ((b = t.closest('[data-mwk]'))) { var k = b.dataset.mwk, wide = b.closest('.mw').offsetWidth > 699;
-      if (e.detail === 2) { clearTimeout(M.closeT); M.sel = k; M.closed = false; M.open = true; paint(); if (cur && (cur.kind === 'task' || cur.kind === 'paper' || cur.kind === 'md')) act(cur); return; }
+      if (e.detail === 2) { clearTimeout(M.closeT); M.sel = k; M.closed = false; M.open = true; paint(); if (cur && (cur.kind === 'task' || cur.kind === 'paper')) act(cur); return; }
       if (M.on === k && wide && e.detail === 1) { M.closeT = setTimeout(function () { M.sel = null; M.closed = true; M.open = false; paint(); }, 300); return; }
       clearTimeout(M.closeT); M.sel = k; M.closed = false; M.open = true; }
     else if ((b = t.closest('[data-mwsub]'))) { var y = cur && cur.list[+b.dataset.mwsub]; if (y) { if (cur.kind === 'slips') kwOpen(y); else act(y); } return; }
@@ -18652,15 +18648,26 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
     else return;
     paint();
   }
+  /* Master data warnings are not procurement work: they show as a count beside Master data in the menu */
+  function mdBadge() {
+    var n = 0; if (M.md) { var keep = MD.d; MD.d = M.md; ['ppl', 'org', 'sig', 'misc'].forEach(function (k) { n += mdWarn(k); }); MD.d = keep; }
+    [].forEach.call(document.querySelectorAll('button[data-k63m]'), function (b) {
+      var e = b.querySelector('.mwmd');
+      if (!n) { if (e) e.remove(); return; }
+      if (!e) { e = document.createElement('span'); e.className = 'mwmd'; b.appendChild(e); }
+      var t = n + ' ⚠'; if (e.textContent !== t) { e.textContent = t; e.title = n + (n === 1 ? ' warning' : ' warnings'); }
+    });
+  }
+  mdGot = (function (orig) { return function (d) { var r = orig.apply(this, arguments); M.md = d; mdBadge(); return r; }; })(mdGot);
   window.addEventListener('resize', fit);
   renderHome = (function (orig) { return function () {
     var res = orig.apply(this, arguments);
     if (!S.user) return res;
     if (M.user !== S.user.name) { M.user = S.user.name; M.tab = 0; M.sel = null; M.closed = false; M.open = false; M.q = ''; M.md = null; var s = document.querySelector('#homeView .mw-srch'); if (s) s.value = '';
-      if (mdIsAdmin()) call('getMaster', S.token).then(function (d) { M.md = d; if (S.view === 'home') paint(); }).catch(function () {}); }
+      if (mdIsAdmin()) call('getMaster', S.token).then(function (d) { M.md = d; mdBadge(); }).catch(function () {}); }
     if (v92CanRoute() && !S.docsOut && !S.v91asked) { S.v91asked = 1; call('docsOut', S.token).then(function (L) { S.docsOut = L; renderHome(); }).catch(function () {}); }
-    paint(); return res; }; })(renderHome);
-  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments); document.body.classList.toggle('mw-home', S.view === 'home'); if (S.view === 'home') setTimeout(fit, 0); return r; }; })(markTabs);
+    paint(); mdBadge(); return res; }; })(renderHome);
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments); document.body.classList.toggle('mw-home', S.view === 'home'); mdBadge(); if (S.view === 'home') setTimeout(fit, 0); return r; }; })(markTabs);
 })();
 </script>
 <!--/v148mw-->
