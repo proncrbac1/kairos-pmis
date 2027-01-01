@@ -324,7 +324,7 @@ var HEAD = {
   /* After award: one row per status recorded (history kept). The newest date is the current status. */
   aft: ['PR_No', 'Status', 'Date', 'Note', 'By', 'At'],
   /* v25: papers to and from other offices pass through the RP. State: rp (handed to the RP), out (released), done (back, or no return expected). */
-  tr: ['Id', 'PR_No', 'Step_Id', 'Idx', 'Document', 'To_Office', 'Handed_By', 'Handed_At', 'Released_At', 'Released_To', 'Released_By', 'Back_At', 'Back_By', 'State', 'Back_To', 'Picked_At', 'Picked_By', 'Picked_How', 'RP_Got_At', 'RP_Got_By', 'Note', 'Rel_Note', 'Back_Note', 'Back_Kind', 'Fwd_At', 'Fwd_By', 'Paper'],
+  tr: ['Id', 'PR_No', 'Step_Id', 'Idx', 'Document', 'To_Office', 'Handed_By', 'Handed_At', 'Released_At', 'Released_To', 'Released_By', 'Back_At', 'Back_By', 'State', 'Back_To', 'Picked_At', 'Picked_By', 'Picked_How', 'RP_Got_At', 'RP_Got_By', 'Note', 'Rel_Note', 'Back_Note', 'Back_Kind', 'Fwd_At', 'Fwd_By'],
   /* v26: the RFQ form. The RP types one title at receiving; the processor adds the line items here. Items = JSON [{qty, unit, desc, price}]. */
   rfq: ['PR_No', 'Title', 'Delivery', 'Items', 'By', 'At', 'Lots', 'Place', 'Time', 'Draft', 'TechSpecs', 'TechSpecs_Info']
 };
@@ -1140,7 +1140,7 @@ function full_(r) {
     ms: (function () { var cm = cancelMs_(r); return [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cm ? msState_(r).concat(cm ? [cm] : []) : []; })(),
     cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelWhy_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
     memo: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cancelRow_(r.PR_No) ? memoNames_(r) : null,
-    tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '', paper: t.Paper ? jsonOf_(t.Paper) : null }; }) : [],
+    tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '', paper: paperOf157_(r.PR_No)[t.Id] || null }; }) : [],
     tran: TRAN, r157: rules157_(r),
     rfqForm: rfqFormOf_(r.PR_No),
     canvass: canvassInfo_(r),
@@ -4612,8 +4612,8 @@ var USED157_ = { rfqs: ['quotes', 'abstract'], quotes: ['abstract'], abstract: [
   rfqd: ['dcrev', 'noa', 'contract'], rfql: ['lrev'], dcrev: ['twg', 'noa', 'recommend', 'contract'], lrev: ['twg', 'noa', 'recommend', 'legal', 'contract'], noa: ['recommend', 'contract'], ntp: ['issue'], bur: ['issue'], issue: ['snod'], snod: ['endorse'],
   vstore: ['apr', 'realign'], apr: ['aprapp', 'bur', 'check', 'order'] };
 function fl157_(prNo) { var m = msRows_(prNo).flags157; return m ? jsonOf_(m.Data) : {}; }
-function putFl157_(prNo, F, at) { var m = msRows_(prNo).flags157;
-  var row = { PR_No: prNo, Step_Id: 'flags157', Step: 'Do later, Not applicable, Go back', Doc_No: '', Data: JSON.stringify(F), Done: 'No', Done_At: '', At: at };
+function putRow157_(prNo, id, name, F, at) { var m = msRows_(prNo)[id];
+  var row = { PR_No: prNo, Step_Id: id, Step: name, Doc_No: '', Data: JSON.stringify(F), Done: 'No', Done_At: '', At: at };
   if (m) putRow_(TAB.ms, m._row, row); else if (Object.keys(F).length) addRow_(TAB.ms, Object.assign({ Started_At: at }, row)); }
 function flagsOf157_(prNo) { var F = fl157_(prNo); return Object.keys(F).map(function (k) { var f = F[k]; return { id: k, name: f.name || k, lane: f.lane || 'proc', s: f.s, why: f.why || '', by: f.by || '', at: f.at || '', chg: f.chg || '', kind: f.kind || '' }; }); }
 /* RFQ round 2 or a new price validation starts these steps again: their old marks go */
@@ -4668,6 +4668,9 @@ function setLater(token, prNo, id, why) {
     return end157_(C, prNo);
   });
 }
+function putFl157_(prNo, F, at) { putRow157_(prNo, 'flags157', 'Do later, Not applicable, Go back', F, at); }
+/* details of trips routed on paper, by trail id. Kept here and not in a new column: only an admin may save column names, so a new column would block the staff. */
+function paperOf157_(prNo) { var m = msRows_(prNo).paper157; return m ? jsonOf_(m.Data) : {}; }
 function setNotApplicable(token, prNo, id, why) {
   return withLock_(function () {
     var C = at157_(token, prNo, id), x = C.x; why = why157_(why, 1);
@@ -4796,7 +4799,8 @@ function routeOnPaper(token, prNo, stepId, idx, o) {
     if ([out, rel, bk, got].some(function (d) { return d > td; })) throw new Error('A date can’t be in the future.');
     var put = function () { var keys = [[T.out, rel]].concat(yes ? [[T.back, bk]] : []).filter(function (k) { return k[0] && k[0] !== 'back_'; }); if (!keys.length) return; if (own) { keys.forEach(function (k) { putMsDate_(findPR_(prNo), stepId, k[0], k[1], u, at); }); return; } var v = msValues_(prNo, stepId); keys.forEach(function (k) { v[k[0]] = k[1]; }); ROUTE_WRITE_ = true; try { putMilestone_(findPR_(prNo), stepId, v, u, at); } finally { ROUTE_WRITE_ = false; } };
     put();
-    trTab_(); addRow_(TAB.tr, Object.assign({ Id: newToken_().slice(0, 10), PR_No: prNo, Step_Id: stepId, Idx: String(idx), Document: T.doc, To_Office: T.to, Handed_By: u.name, Handed_At: out, Released_At: rel, Released_To: name, State: yes || !T.back ? 'done' : 'out', Paper: JSON.stringify({ by: u.name, at: at, name: name, scan: scan, url: String(o.url || '').slice(0, 400), back: yes ? 1 : 0 }) },
+    var tid = newToken_().slice(0, 10), PP = paperOf157_(prNo); PP[tid] = { by: u.name, at: at, name: name, scan: scan, url: String(o.url || '').slice(0, 400), back: yes ? 1 : 0 }; putRow157_(prNo, 'paper157', 'Routed on paper', PP, at);
+    trTab_(); addRow_(TAB.tr, Object.assign({ Id: tid, PR_No: prNo, Step_Id: stepId, Idx: String(idx), Document: T.doc, To_Office: T.to, Handed_By: u.name, Handed_At: out, Released_At: rel, Released_To: name, State: yes || !T.back ? 'done' : 'out' },
       yes ? { Back_At: bk, Back_To: u.name, Picked_At: got, Picked_By: u.name, Picked_How: 'routed on paper, recorded late' } : {}));
     if (!own) put();   // again, now that the trip is on the trail: the step is finished only with its routing
     if (stepId === 'spaf' && idx === 2 && yes) spafLetterBack_(prNo, u, at);
