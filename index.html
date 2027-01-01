@@ -925,6 +925,7 @@ var TRAN = {
   endorse: [{ doc: 'Endorsement memo', to: 'End-user', out: 'enduser' }, { doc: 'Endorsement memo', to: 'Inspection committee', out: 'inspection' }],
   twg: [SB_], recommend: [SB_],
   legal: [{ doc: 'Draft contract', to: 'Legal Office', out: 'out', back: 'back' }],
+  contract: [{ doc: 'PO / JO', to: 'OVP', out: 'endorsed', back: 'approved', after: 'sbac' }],
   bacp: [SB_], noa: [{ doc: 'Notice of Award', to: 'BAC Chair (recommendation)', out: 'out', back: 'back' }], ovp: [{ doc: 'PO / JO and NTP', to: 'OVP', out: 'out', back: 'back' }],
   perfection: [{ doc: 'Contract', to: 'HOPE', out: 'hope', back: 'approved' }],
   ntp: [{ doc: 'NTP', to: 'OVP', out: 'forwarded', back: 'back' }],
@@ -2028,7 +2029,7 @@ var FS = {
   RPV: 'prepared|Date prepared|date;sent|Date sent|date;quoted|Date of quotation|date;deadline|Deadline|date?;supplier|Identified supplier|supplier;amount|Quoted amount|money',
   RPV2: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
   DAREV: 'received|Date of receipt of quotation|date;amount|Quoted amount|money;phic|PhilHealth contribution|text?;phicdate|Date received (PhilHealth contribution)|date?;eresult|Result|select:Complied~Awaiting compliance;pending|Result must be Complied (now: Awaiting compliance)|text|eresult=Awaiting;asof|Date as of|date;notes|Notes|text?',
-  DACON: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;supplier|Winning supplier|supplier;amount|Amount|money;vat|Tax|select:VAT~NON-VAT;cls|Classification|select:Goods~Services;sbac|Date signed by the SBAC Head|date',
+  DACON: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;supplier|Winning supplier|supplier;amount|Amount|money;vat|Tax|select:VAT~NON-VAT;cls|Classification|select:Goods~Services;sbac|Date signed by the SBAC Head|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date',
   BACP: 'prepared|Date prepared|date;out|Date endorsed to SBAC|date;back|Date returned to PU|date',
   RFQD: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
   RFQL: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;venues|Venues sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date',
@@ -2082,7 +2083,6 @@ var MS = {
        ['contract', 'PO / JO', 'Contract', FS.DACON, { series: 'POJO', copy: { from: 'rfqd', map: { supplier: 'supplier' } } }],
        ['ntp', 'Notice to Proceed', 'Contract', FS.NTP2, { series: 'NTP' }],
        ['bur', 'PO / JO to the end-user (BUR / CAF)', 'Contract', FS.FUNDEU],
-       ['ovp', 'Routing to OVP', 'Contract', FS.OVP2],
        ['issue', 'Issued to supplier and conformed', 'Contract', FS.ISSUE],
        ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.ONE]].concat(TAILS),
   lov: [['bacp', 'BAC presentation', 'Procurement', FS.BACP],
@@ -2095,7 +2095,6 @@ var MS = {
         ['contract', 'Job Order', 'Contract', FS.DACON, { series: 'POJO', copy: { from: 'lrev', map: { supplier: 'supplier', amount: 'amount' } } }],
         ['ntp', 'Notice to Proceed', 'Contract', FS.NTP2, { series: 'NTP' }],
         ['bur', 'JO to the end-user (BUR / CAF)', 'Contract', FS.FUNDEU],
-        ['ovp', 'Routing to OVP', 'Contract', FS.OVP2],
         ['issue', 'Issued to supplier and conformed', 'Contract', FS.ISSUE],
         ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.ONE]].concat(TAILS),
   dbm: [['vstore', 'Check availability in the PhilGEPS Virtual Store', 'Procurement', FS.VSTORE, { note: 'Only the available items continue on this PR. Items not available are returned to the end-user (RTS) for realignment to SVP.' }],
@@ -7266,7 +7265,10 @@ table.k63tx{border-collapse:collapse;width:100%}.k63tx td,.k63tx th{padding:5px 
 .k63ck{display:inline-flex;gap:6px;align-items:center}.k63ck input{width:13px;height:13px;margin:0}
 .k63ul{margin:4px 0 0 18px;padding:0}.k63ul li{margin:3px 0}.k62w .k62no{margin-right:30px}
 .k63pair{display:flex;gap:8px;align-items:center;flex-wrap:nowrap}.k63pair>*{flex:0 0 auto}.k63pair .dtw,.k63pair input{width:190px!important;max-width:190px}
-.k63tx .tdy,.k63tx .v48tb{display:none!important}.k63tx .dtw{display:inline-block;width:150px!important}.k63tx input[type=date]{width:150px!important;max-width:150px}.k62w .kwb{overflow-x:hidden}
+.k63tx .tdy,.k63tx .v48tb{display:none!important}.k63tx .dtw{display:inline-block;width:150px!important}.k63tx input[type=date]{width:150px!important;max-width:150px}
+.k63lt{text-align:right;padding:5px 8px!important;white-space:nowrap}.k63gt td{background:#f6f9fd;font-weight:bold;padding:5px 8px}.amb{color:#a16207}
+.k63pk{position:relative}.k63pki{width:100%}.k63pkl{display:none;position:absolute;left:0;right:0;top:100%;z-index:30;background:#fff;border:1px solid #cfd6e0;border-radius:6px;box-shadow:0 8px 22px rgba(19,48,92,.16);max-height:280px;overflow:auto}.k63pk.open .k63pkl{display:block}
+.k63po{padding:6px 10px;cursor:pointer;border-bottom:1px solid #f0f2f5}.k63po:hover{background:#eaf2fc}.k63po small{display:block;color:#6b7482;font-size:11.5px}.k63pn{color:#1d4ed8}.k63nf{padding:10px}.k63g2{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;align-items:center;margin-top:6px}.k63g2 label{color:#3b4452;text-align:right}
 
 </style>
 </head>
@@ -17045,11 +17047,44 @@ k57Paper = (function (orig) { return function (d, R, c, ci) { var h = String(ori
 /* ============ v128: DA windows per approved mockup v125 (1 Jan 2027) — one milestone per window, tabs prepare → send → record ============
    ② Request for Price Validation (Preparation · Send) · ③ Receipt and evaluation · ④ Contract (PO / JO · Tax · Routing). BUR / CAF onward: existing windows. */
 function k62M(d, id) { return ((d.ms || []).filter(function (x) { return x.id === id; })[0]) || {}; }
-function k62Date(k, v) { return '<input type="date" data-k="' + k + '" value="' + esc(v || '') + '" style="width:160px">'; }
+function k62Date(k, v) { return '<input type="date" data-k="' + k + '"' + (k === 'to' || k === 'closing' ? ' data-future="1"' : '') + ' value="' + esc(v || '') + '" style="width:160px">'; }
 function k62Row(l, inner, cap) { return '<label>' + l + '</label><div>' + inner + (cap ? '<div class="k62cap">' + cap + '</div>' : '') + '</div>'; }
 function k62Num(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')) || 0; }
 function k62Sup(id) { return (S.sup || []).filter(function (s) { return s.id === id; })[0] || null; }
 function k62Peso(n) { return '₱' + peso(n); }
+
+/* v131: item grid with line totals, the grand total and the check against the ABC (all modes) */
+function k63Tot(it) { return it.reduce(function (s, r) { return s + k62Num(r.qty) * k62Num(r.abc); }, 0); }
+function k63Chk(tot, abc) { if (!tot) return '<span class="k62cap">Enter the quantity and the ABC unit cost.</span>';
+  if (abc && tot > abc + 0.004) return '<span class="red">Exceeds the ABC by ₱' + peso(tot - abc) + '</span>';
+  if (abc && tot < abc - 0.004) return '<span class="amb">₱' + peso(abc - tot) + ' below the ABC (not yet hitting the ABC)</span>';
+  return '<span class="ok">Equal to the ABC</span>'; }
+function k63Grid(it, mi, abc) { var tot = k63Tot(it);
+  return '<table class="k63grid"><tr><th style="width:60px">Qty</th><th style="width:70px">Unit</th><th>Description and technical specifications</th><th style="width:115px;text-align:right">ABC unit cost</th><th style="width:120px;text-align:right">Total</th></tr>' +
+    it.map(function (r, i) { return '<tr>' + ['qty', 'unit', 'desc', 'abc'].map(function (k) { return '<td><input data-k62it="' + i + ':' + k + '" value="' + esc(r[k] || '') + '"' + (k === 'abc' || k === 'qty' ? ' style="text-align:right"' : '') + '></td>'; }).join('') + '<td class="k63lt" id="k63lt' + i + '">' + (k62Num(r.qty) * k62Num(r.abc) ? peso(k62Num(r.qty) * k62Num(r.abc)) : '') + '</td></tr>'; }).join('') +
+    (mi ? '<tr><td colspan="5" class="add" data-k62add="1">+ Add item</td></tr>' : '') +
+    '<tr class="k63gt"><td colspan="4" style="text-align:right">Total amount · ABC ₱' + peso(abc) + '</td><td class="k63lt" id="k63gsum">' + peso(tot) + '</td></tr></table><div id="k63gchk" style="margin-top:3px">' + k63Chk(tot, abc) + '</div>'; }
+function k63GridLive(t, w, it, abc) { var a = t.dataset.k62it.split(':'), i = +a[0]; if (!it[i]) return; it[i][a[1]] = t.value; var lt = w.querySelector('#k63lt' + i), v = k62Num(it[i].qty) * k62Num(it[i].abc);
+  if (lt) lt.textContent = v ? peso(v) : ''; var tot = k63Tot(it), g = w.querySelector('#k63gsum'), c = w.querySelector('#k63gchk'); if (g) g.textContent = peso(tot); if (c) c.innerHTML = k63Chk(tot, abc); }
+
+/* v131: supplier search (type to search the Supplier Directory) with "add as a new supplier" (saved to the directory) */
+function k63Pick(key, id, ph) { var s = k62Sup(id); return '<div class="k63pk" data-k63pk="' + key + '"><input class="k63pki" autocomplete="off" placeholder="' + esc(ph || 'Type to search the Supplier Directory') + '" value="' + esc(s ? s.name : '') + '"><div class="k63pkl"></div></div>'; }
+function k63PickList(box, q) { q = String(q || '').trim().toLowerCase(); var L = (S.sup || []).filter(function (z) { return !q || (String(z.name) + ' ' + (z.email || '') + ' ' + (z.id || '')).toLowerCase().indexOf(q) >= 0; }).slice(0, 8);
+  box.querySelector('.k63pkl').innerHTML = L.map(function (z) { return '<div class="k63po" data-k63po="' + esc(z.id) + '"><b>' + esc(z.name) + '</b><small>' + esc([z.id, z.email, z.addr].filter(Boolean).join(' · ')) + '</small></div>'; }).join('') +
+    (q ? '<div class="k63po k63pn" data-k63pn="1">+ Add “' + esc(box.querySelector('.k63pki').value.trim()) + '” as a new supplier</div>' : '') + (!L.length && !q ? '<div class="k63po"><small>No suppliers yet</small></div>' : '');
+  box.classList.add('open'); }
+function k63PickSend(box, id) { box.classList.remove('open'); var s = k62Sup(id); box.querySelector('.k63pki').value = s ? s.name : ''; box.dispatchEvent(new CustomEvent('k63pick', { bubbles: true, detail: { key: box.dataset.k63pk, id: id } })); }
+document.addEventListener('input', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (b && e.target.classList.contains('k63pki')) k63PickList(b, e.target.value); });
+document.addEventListener('focusin', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (b && e.target.classList.contains('k63pki')) { if (!(S.sup || []).length) loadSuppliers().then(function () { k63PickList(b, e.target.value); }).catch(function () {}); else k63PickList(b, e.target.value); } });
+document.addEventListener('click', function (e) { var o = e.target.closest && e.target.closest('[data-k63po],[data-k63pn],[data-k63ns],[data-k63nc]'), b = e.target.closest && e.target.closest('.k63pk');
+  document.querySelectorAll('.k63pk.open').forEach(function (x) { if (x !== b) x.classList.remove('open'); });
+  if (!o || !b) return; e.preventDefault(); e.stopPropagation();
+  if (o.dataset.k63po) { k63PickSend(b, o.dataset.k63po); return; }
+  if (o.dataset.k63pn) { var nm = b.querySelector('.k63pki').value.trim(); b.querySelector('.k63pkl').innerHTML = '<div class="k63nf"><b>New supplier · saved to the Supplier Directory</b><div class="k63g2"><label>Company name</label><input data-nf="name" value="' + esc(nm) + '"><label>Email</label><input data-nf="email"><label>Address</label><input data-nf="addr"><label>Telephone / mobile</label><input data-nf="tel"></div><div style="text-align:right;margin-top:6px"><button type="button" class="btn" data-k63nc="1">Cancel</button> <button type="button" class="btn primary" data-k63ns="1">Save to the directory</button></div></div>'; return; }
+  if (o.dataset.k63nc) { b.classList.remove('open'); return; }
+  if (o.dataset.k63ns) { var g = function (k) { var x = b.querySelector('[data-nf="' + k + '"]'); return x ? x.value.trim() : ''; }; if (!g('name')) { notify('w', 'Type the company name', ''); return; } busy(o, true, 'Saving…');
+    call('addSupplierQuick', S.token, { name: g('name'), email: g('email'), addr: g('addr'), tel: g('tel') }).then(function (r) { S.sup = r.list || S.sup; notify('s', 'Added to the Supplier Directory', g('name') + (r.savedId ? ' · ' + r.savedId : '')); k63PickSend(b, r.savedId); })
+      .catch(function (er) { busy(o, false); notify('e', "Couldn't add the supplier", er.message); }); } }, true);
 
 /* One tabbed window: header with the milestone's number at the upper right, core PR strip (added by kWin), tabs, body, footer.
    c = { id, title, sub, pill:[label, value], tabs:[...], tab, V, body(tab), print(tab) -> [[label, fn]] , extra(tab) -> footer html, change(e), click(e) } */
@@ -17058,7 +17093,7 @@ function k63Form(d, c) {
   var w = kWin(c.title + ' · ' + d.pr.PR_No, '', '<span class="v90pmw" id="k63pw"></span><span style="flex:1"></span><span class="v90svw" id="k63sw"></span>'), win = w.querySelector('.kwin');
   win.classList.add('v48act', 'k62w');
   var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
-    win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-x aria-label="Close">×</button>'; };
+    win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>'; };
   var paint = function () { head();
     w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + (i + 1) + ' · ' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
     var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
@@ -17066,7 +17101,10 @@ function k63Form(d, c) {
   var save = function (btn, draft, go) {
     if (c.before) c.before();
     if (!draft && c.valid && !c.valid()) return;
-    if (JSON.stringify(c.V) === O) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; } notify('i', 'Nothing new to save', ''); return; }
+    if (JSON.stringify(c.V) === O) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; }
+      var cur = ((S.det.assess || d).ms || []).filter(function (y) { return y.id === c.id; })[0] || {};   /* nothing new: say where the step stands */
+      if (cur.done) { k40Show(S.det.assess || d, c.id); return; }
+      var L0 = k63Missing(cur); if (L0.length) ask({ tone: 'a', title: 'Nothing new to save · this step is not complete yet', sub: 'To finish ' + (cur.name || c.title) + ':', msg: '<ul class="k63ul">' + L0.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); else notify('i', 'Nothing new to save', ''); return; }
     S.k63Draft = draft ? Date.now() : 0; busy(btn, true, 'Saving…');
     call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]]).then(function (r) { S.det.assess = r; try { afterAction('assess', r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
       kClose(); c.reopen(r, go ? Math.min(n - 1, TAB + 1) : TAB); })
@@ -17082,7 +17120,9 @@ function k63Form(d, c) {
     if (t.id === 'k63sv') { save(t, false, false); return; }
     if (c.click) c.click(e, paint);
   });
-  w.addEventListener('change', function (e) { var t = e.target; if (t.dataset.k) { c.V[t.dataset.k] = t.value; setTimeout(paint, 0); return; } if (c.change) c.change(e, paint); });
+  w.addEventListener('input', function (e) { var t = e.target; if (t.dataset.k62it && c.gridInput) c.gridInput(t, w); });
+  w.addEventListener('k63pick', function (e) { if (c.pick) c.pick(e.detail, paint); else { c.V[e.detail.key] = e.detail.id; paint(); } });
+  w.addEventListener('change', function (e) { var t = e.target; if (t.classList && t.classList.contains('k63pki')) return; if (t.dataset.k) { c.V[t.dataset.k] = t.value; setTimeout(paint, 0); return; } if (c.change) c.change(e, paint); });
   paint();
   return { w: w, paint: paint };
 }
@@ -17119,17 +17159,15 @@ function k62Rpv(d, tab) {
   var sync = function () { V.items = JSON.stringify(it.filter(function (r) { return r.desc || r.qty; })); };
   sync();
   var F = k63Form(d, { id: 'price', orig: x.values || {}, title: 'Request for Price Validation', sub: 'Direct Acquisition · milestone 2', pill: ['RPV ref no.', no || 'given on save'], tabs: ['Preparation', 'Send'], tab: tab, V: V, before: sync,
-    reopen: function (r, t) { k62Rpv(r, t); },
+    reopen: function (r, t) { k62Rpv(r, t); }, gridInput: function (t, w) { k63GridLive(t, w, it, Number(d.pr.ABC) || 0); sync(); },
     body: function (t) {
       if (t === 0) return k62Row('Date prepared', k62Date('prepared', V.prepared)) +
         k62Row('Period of submission', '<div class="k63pair">' + k62Date('from', V.from) + '<span>to</span>' + k62Date('to', V.to) + '</div>') +
         k62Row('Items', '<span class="v5seg"><button type="button" data-k62mi="0" class="' + (mi ? '' : 'on') + '">Single item</button><button type="button" data-k62mi="1" class="' + (mi ? 'on' : '') + '">Multiple items</button></span>') +
-        '<label></label><div><table class="k63grid"><tr><th style="width:60px">Qty</th><th style="width:70px">Unit</th><th>Description and technical specifications</th><th style="width:120px;text-align:right">ABC unit cost</th></tr>' +
-        (mi ? it : it.slice(0, 1)).map(function (r, i) { return '<tr>' + ['qty', 'unit', 'desc', 'abc'].map(function (k) { return '<td><input data-k62it="' + i + ':' + k + '" value="' + esc(r[k] || '') + '"' + (k === 'abc' ? ' style="text-align:right"' : '') + '></td>'; }).join('') + '</tr>'; }).join('') +
-        (mi ? '<tr><td colspan="4" class="add" data-k62add="1">+ Add item</td></tr>' : '') + '</table></div>';
+        '<label></label><div>' + k63Grid(mi ? it : it.slice(0, 1), mi, Number(d.pr.ABC) || 0) + '</div>';
       var k = V.via !== 'Gmail', s = k62Sup(V.supplier), m = k62Mail(d, V, no);
       return k62Row('Send by', '<span class="v5seg"><button type="button" data-k62via="KAIROS" class="' + (k ? 'on' : '') + '">Send from KAIROS</button><button type="button" data-k62via="Gmail" class="' + (k ? '' : 'on') + '">Copy to Gmail</button></span>') +
-        k62Row('Supplier', '<select data-k="supplier" style="width:100%"><option value="">— choose from the Supplier Directory —</option>' + (S.sup || []).map(function (z) { return '<option value="' + esc(z.id) + '"' + (z.id === V.supplier ? ' selected' : '') + '>' + esc(z.name) + '</option>'; }).join('') + '</select>') +
+        k62Row('Supplier', k63Pick('supplier', V.supplier, 'Type to search the Supplier Directory')) +
         (k ? k62Row('To', '<div class="k63ro">' + esc(s ? (s.email || 'no email in the Supplier Directory') : '—') + '</div>') +
              k62Row('Attachments', '<label class="k62up"><input type="file" id="k62f" multiple hidden><span id="k62fb">' + (V.files ? esc(V.files) : '⇪ Choose or drop the RFQ and technical specifications') + '</span></label>') +
              k62Row('', '<button type="button" class="btn" id="k62send">Send</button>' + (V.sentAt ? ' <span class="ok">✓ sent ' + esc(V.sentAt) + '</span>' : ''))
@@ -17198,11 +17236,11 @@ function k63Con(d, tab, o) { o = o || { src: 'price', amt: 'eligibility', sub: '
           k62Row('Classification', '<select data-k="cls" style="width:200px">' + ['Goods', 'Services'].map(function (o) { return '<option' + (V.cls === o ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>') +
           '<label></label><div><table class="k63tx"><tr><th>Computation</th><th class="r">Amount</th></tr>' + r('Gross amount', g) + (T.nv ? '' : r('Net of VAT (gross ÷ 1.12)', T.base)) +
           r(T.er + '% withholding tax (of ' + (T.nv ? 'gross' : 'net of VAT') + ')', T.ewt) + r(T.nv ? '3% percentage tax (of gross)' : '5% VAT withheld (of net of VAT)', T.fvat) + r('Total deductions', T.less) + r('Net amount payable', T.net, 1) + '</table></div>'; }
-      return k62Row('Date signed by the SBAC Head', k62Date('sbac', V.sbac)); },
+      return k62Row('Date signed by the SBAC Head', k62Date('sbac', V.sbac)) + k62Row('Routing to OVP', typeof k64Route === 'function' ? k64Route(d, 'contract', 'completes this milestone') : ''); },
     print: function (t) { if (t !== 1) return null; var Fx = k63Facts(d, V, no, o.src), h = v5PoPages(Fx), nm = (no || Fx.kind) + ' ' + d.pr.PR_No;
       return [['Print preview › Print', function () { v90OpenPv(Fx.kind + ' · PR ' + d.pr.PR_No, h, function () { printSlip(h); }); }], ['Save PDF', function () { printSlip(h); }],
         ['Save Excel', function () { if (!no) { notify('w', 'Save the ' + Fx.kind + ' first', 'The Excel copy carries the confirmed number.'); return; } k60Download(k60PoBook(Fx), nm.replace(/[\\\/:*?"<>|]+/g, ' ') + '.xlsx'); }]]; },
-    click: function (e, paint) { var b = e.target.closest('[data-k63k]'); if (b) { V.kind = b.dataset.k63k; if (!x.values || !x.values.cls) V.cls = /^JO/.test(V.kind) ? 'Services' : 'Goods'; paint(); } } });
+    click: function (e, paint) { if (typeof k64RouteClick === 'function' && k64RouteClick(e, d, function (r) { k63Con(r, 2, o); })) return; var b = e.target.closest('[data-k63k]'); if (b) { V.kind = b.dataset.k63k; if (!x.values || !x.values.cls) V.cls = /^JO/.test(V.kind) ? 'Services' : 'Goods'; paint(); } } });
   loadSuppliers().then(function () { F.paint(); }).catch(function () {});
 }
 
@@ -17337,19 +17375,18 @@ function k64Rfq(d, tab) {
   var mail = function (s) { s = s || {}; return { to: s.email || '', subject: 'Request for Quotation · ' + (no || 'RFQ') + ' · ' + k64Title(d).slice(0, 110),
     body: 'Dear ' + (s.rep || 'Sir/Madam') + ',\n\nGood day!\n\nPRO NCR requests your quotation for ' + k64Title(d) + ' (PR No. ' + d.pr.PR_No + '). The Request for Quotation (' + (no || 'RFQ') + ') and technical specifications are attached. Please submit from ' + (k60Date(V.from) || '') + ' to ' + (k60Date(V.to) || '') + '.\n\nThank you.\n\nProcurement Unit\nPhilHealth Regional Office NCR' }; };
   var F = k63Form(d, { id: id, title: 'Request for Quotation', orig: x.values || {}, sub: k64Sub(d, k64Num(d, id), lov ? 'at least 3 ' + vn + 's' : ''), pill: ['RFQ no.', no || 'given on save'], tabs: ['Preparation', 'Send'].concat(pg ? ['PhilGEPS posting'] : []),
-    valid: function () { sync(); if (lov && ven.length < 3) { notify('w', 'Add at least 3 ' + vn + 's', 'The RFQ goes to at least 3 ' + vn + 's.'); return false; } if (pg && (!V.pgref || !V.posted || !V.closing)) { notify('w', 'PhilGEPS posting is missing', 'Enter the PhilGEPS ref no., date posted and closing date (ABC ₱200,000.00 and above).'); return false; } return true; }, tab: tab, V: V, before: sync, reopen: function (r, t) { k64Rfq(r, t); },
+    valid: function () { sync(); if (lov && ven.length < 3) { notify('w', 'Add at least 3 ' + vn + 's', 'The RFQ goes to at least 3 ' + vn + 's.'); return false; } if (pg && (!V.pgref || !V.posted || !V.closing)) { notify('w', 'PhilGEPS posting is missing', 'Enter the PhilGEPS ref no., date posted and closing date (ABC ₱200,000.00 and above).'); return false; } return true; }, tab: tab, V: V, before: sync, reopen: function (r, t) { k64Rfq(r, t); }, gridInput: function (t, w) { k63GridLive(t, w, it, Number(d.pr.ABC) || 0); sync(); },
+    pick: function (p, paint) { if (p.key === 'ven') { if (ven.indexOf(p.id) < 0) ven.push(p.id); sync(); } else V[p.key] = p.id; paint(); },
     body: function (t) {
       if (t === 0) return k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Period of submission', '<div class="k63pair">' + k62Date('from', V.from) + '<span>to</span>' + k62Date('to', V.to) + '</div>') +
         k62Row('Items', '<span class="v5seg"><button type="button" data-k62mi="0" class="' + (mi ? '' : 'on') + '">Single item</button><button type="button" data-k62mi="1" class="' + (mi ? 'on' : '') + '">Multiple items</button></span>') +
-        '<label></label><div><table class="k63grid"><tr><th style="width:60px">Qty</th><th style="width:70px">Unit</th><th>Description and technical specifications</th><th style="width:120px;text-align:right">ABC unit cost</th></tr>' +
-        (mi ? it : it.slice(0, 1)).map(function (r, i) { return '<tr>' + ['qty', 'unit', 'desc', 'abc'].map(function (k) { return '<td><input data-k62it="' + i + ':' + k + '" value="' + esc(r[k] || '') + '"' + (k === 'abc' ? ' style="text-align:right"' : '') + '></td>'; }).join('') + '</tr>'; }).join('') +
-        (mi ? '<tr><td colspan="4" class="add" data-k62add="1">+ Add item</td></tr>' : '') + '</table></div>' +
+        '<label></label><div>' + k63Grid(mi ? it : it.slice(0, 1), mi, Number(d.pr.ABC) || 0) + '</div>' +
         k62Row('', '<div class="k62cap">' + (svp ? 'The RFQ is a template. Print ▾ only.' : lov ? 'Cover letter and RFQ are templates (Garamond · Section 35.9, RA 12009). Print ▾ has both.' : 'Invitation letter and RFQ are templates. Print ▾ has both.') + '</div>');
       if (t === 2) return k62Row('PhilGEPS ref no.', '<input data-k="pgref" value="' + esc(V.pgref || '') + '" style="width:160px">') + k62Row('Date posted', k62Date('posted', V.posted)) + k62Row('Closing date', k62Date('closing', V.closing)) + k62Row('', '<div class="k62cap">Only when the ABC is ₱200,000.00 and above. Below that, Send is the last tab.</div>');
       var k = V.via !== 'Gmail', opts = (S.sup || []).map(function (z) { return '<option value="' + esc(z.id) + '">' + esc(z.name) + '</option>'; }).join('');
       var who = lov ? k62Row(Vn + 's', '<table class="k63tx"><tr><th>' + Vn + '</th><th>Email</th>' + (k ? '' : '<th style="width:230px">Copy</th>') + '<th style="width:30px"></th></tr>' + ven.map(function (vid, i) { var z = k62Sup(vid) || { name: vid }; return '<tr><td>' + esc(z.name) + '</td><td>' + esc(z.email || '—') + '</td>' + (k ? '' : '<td><button type="button" class="btn" data-k64vc="' + i + ':to">Address</button> <button type="button" class="btn" data-k64vc="' + i + ':subject">Subject</button> <button type="button" class="btn" data-k64vc="' + i + ':body">Message</button></td>') + '<td><a href="#" class="red" data-k64vx="' + i + '">×</a></td></tr>'; }).join('') +
-          '<tr><td colspan="' + (k ? 3 : 4) + '"><select id="k64va" style="width:100%"><option value="">+ Add a ' + vn + ' from the Supplier Directory</option>' + opts + '</select></td></tr></table><div class="k62cap">One email per ' + vn + ' · the message is the approved template (not shown)' + (ven.length < 3 ? ' · <span class="red">at least 3 ' + vn + 's</span>' : '') + '</div>')
-        : k62Row('Supplier', '<select data-k="supplier" style="width:100%"><option value="">— choose from the Supplier Directory —</option>' + (S.sup || []).map(function (z) { return '<option value="' + esc(z.id) + '"' + (z.id === V.supplier ? ' selected' : '') + '>' + esc(z.name) + '</option>'; }).join('') + '</select>');
+          '<tr><td colspan="' + (k ? 3 : 4) + '">' + k63Pick('ven', '', '+ Add a ' + vn + ' · type to search the Supplier Directory') + '</td></tr></table><div class="k62cap">One email per ' + vn + ' · the message is the approved template (not shown)' + (ven.length < 3 ? ' · <span class="red">at least 3 ' + vn + 's</span>' : '') + '</div>')
+        : k62Row('Supplier', k63Pick('supplier', V.supplier, 'Type to search the Supplier Directory'));
       var m = mail(k62Sup(V.supplier));
       return k62Row('Send by', '<span class="v5seg"><button type="button" data-k64via="KAIROS" class="' + (k ? 'on' : '') + '">Send from KAIROS</button><button type="button" data-k64via="Gmail" class="' + (k ? '' : 'on') + '">Copy to Gmail</button></span>') + who +
         (k ? k62Row('Attachments', '<label class="k62up"><input type="file" id="k64f" multiple hidden><span id="k64fb">' + (V.files ? esc(V.files) : '⇪ Choose or drop the ' + (svp ? 'RFQ and technical specifications' : lov ? 'RFQ, Annex C (technical specifications) and PRO NCR advisory' : 'invitation letter, RFQ and technical specifications')) + '</span></label>') +
@@ -17412,10 +17449,11 @@ function k64LRev(d, tab) {
     V.supplier = w ? w.id : ''; V.supplierName = w ? w.name : ''; V.amount = w ? String(k62Num(w.amount)) : ''; V.lack = lack.length ? JSON.stringify(lack) : ''; };
   if (!V.absdate) V.absdate = todayISO();
   var F = k63Form(d, { id: 'lrev', orig: x.values || {}, title: 'Receipt and evaluation', sub: k64Sub(d, 4), tabs: ['Receive and rank', 'Abstract', 'Compliance'], tab: tab, V: V, before: sync, reopen: function (r, t) { k64LRev(r, t); },
+    pick: function (p, paint) { if (!Q.some(function (q) { return q.id === p.id; })) { var z = k62Sup(p.id) || {}; Q.push({ id: p.id, name: z.name || p.id, date: '', amount: '' }); } paint(); },
     body: function (t) { sync(); var L = rank();
       if (t === 0) return k62Row('Quotations received', '<table class="k63tx"><tr><th style="width:44px">Rank</th><th>Venue</th><th style="width:160px">Date received</th><th style="width:140px" class="r">Quoted amount</th><th style="width:30px"></th></tr>' +
         Q.map(function (q, i) { var r = L.indexOf(q); return '<tr><td>' + (r >= 0 ? r + 1 : '—') + '</td><td>' + esc(q.name) + '</td><td><input type="date" data-k64qd="' + i + '" value="' + esc(q.date || '') + '" style="width:150px"></td><td class="r"><input data-k64qa="' + i + '" value="' + esc(q.amount || '') + '" style="text-align:right;width:130px"></td><td><a href="#" class="red" data-k64qx="' + i + '">×</a></td></tr>'; }).join('') +
-        '<tr><td colspan="5"><select id="k64qn" style="width:100%"><option value="">+ Add a venue who also submitted · from the Supplier Directory</option>' + (S.sup || []).filter(function (z) { return !Q.some(function (q) { return q.id === z.id; }); }).map(function (z) { return '<option value="' + esc(z.id) + '">' + esc(z.name) + '</option>'; }).join('') + '</select></td></tr></table><div class="k62cap">Ranked from the lowest quoted amount · ABC ₱' + peso(ABC) + ' · a new venue goes in the Supplier Directory first</div>');
+        '<tr><td colspan="5">' + k63Pick('qn', '', '+ Add a venue who also submitted · type to search the Supplier Directory') + '</td></tr></table><div class="k62cap">Ranked from the lowest quoted amount · ABC ₱' + peso(ABC) + ' · a new venue goes in the Supplier Directory first</div>');
       if (t === 1) return k62Row('Lowest calculated quotation', '<div class="k63ro">' + esc(V.supplierName ? V.supplierName + ' · ₱' + peso(V.amount) : '—') + '</div>') + k62Row('Date prepared', k62Date('absdate', V.absdate)) + k62Row('', '<div class="k62cap">Abstract of Canvass for Lease of Venue is a template. Print ▾ only.</div>');
       return k62Row('Not yet complied', k64Lack(lack)) + k62Row('Result', '<span class="v5seg">' + ['Complied', 'Awaiting compliance', 'Not complied · next lowest', 'Round 2'].map(function (o) { return '<button type="button" data-k63r="' + o + '" class="' + (V.eresult === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</span>') +
         k62Row('Date as of', k62Date('asof', V.asof)) + k62Row('Notes', '<textarea data-k="notes" style="width:100%;height:52px">' + esc(V.notes || '') + '</textarea>'); },
