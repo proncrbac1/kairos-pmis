@@ -1,33 +1,69 @@
 rules_version = '2';
-// KAIROS on Firebase (Spark plan). Only people with a KAIROS account can read or change data.
+// KAIROS on Firebase, v134. Two levels: Staff and Admin. Everyone else sees only a QR page.
 service cloud.firestore {
   match /databases/{db}/documents {
     function signedIn() { return request.auth != null; }
-    function member() { return signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid)); }
-    function admin() { return member() && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.admin == true; }
-    function firstRun() { return !exists(/databases/$(db)/documents/public/setup); }
+    function me() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
+    // A switched-off person loses access at once, even on a screen that is still open.
+    function staff() { return signedIn() && exists(/databases/$(db)/documents/users/$(request.auth.uid)) && me().get('active', false) == true; }
+    function admin() { return staff() && me().get('admin', false) == true; }
 
-    // Sign-in names for the dropdown, and the "already set up" flag. Readable before sign-in.
-    match /public/names { allow get: if true; allow write: if admin() || (signedIn() && firstRun()); }
-    match /public/setup { allow get: if true; allow create: if signedIn() && firstRun(); }
+    // Every save must move the version counter up by exactly one, in the same step. No silent overwrites.
+    function metaPath() { return /databases/$(db)/documents/sys/meta; }
+    function versioned() { return getAfter(metaPath()).data.v == get(metaPath()).data.v + 1; }
 
-    // Who may use KAIROS. The first admin makes their own record on first run; after that only an admin adds people.
-    match /users/{uid} {
-      allow read: if member() || (signedIn() && request.auth.uid == uid);
-      allow create: if admin() || (signedIn() && firstRun() && request.auth.uid == uid && request.resource.data.admin == true);
-      allow update, delete: if admin();
+    // Lists and settings only an admin may change: users, master data, checklists, signatories, settings.
+    function adminDoc(id) { return id.matches('^g~(Users|Master_Data|Checklists|Findings|App_Settings|Signatories|Mode_Steps|_headers|_props)(#[0-9]+)?$'); }
+    function kdOk() { let d = request.resource.data; return d.keys().hasOnly(['j', 'n']) && d.j is string && d.j.size() <= 900000; }
+    // Emptying a PR (Start fresh) is for the admin only.
+    function notEmptied(id) { return !id.matches('^p~[^#]*$') || request.resource.data.j.size() > 2; }
+
+    match /kd/{id} {
+      allow read: if staff();
+      allow create, update: if staff() && kdOk() && versioned() && (admin() || (!adminDoc(id) && notEmptied(id)));
+      allow delete: if false;
     }
 
-    // QR status pages: one per PR token, readable by anyone who has the QR (no listing).
-    match /pub/{t} { allow get: if true; allow write: if member(); }
+    // Version counter (who saved last, and when). Backup and email status are written by the Bridge only.
+    match /sys/{id} {
+      allow read: if staff();
+      allow update: if id == 'meta' && staff() && request.resource.data.v == resource.data.v + 1
+        && request.resource.data.by == request.auth.uid && request.resource.data.at == request.time
+        && existsAfter(/databases/$(db)/documents/trail/$(string(request.resource.data.v)));
+    }
 
-    // KAIROS data, its version counter, and small attached files: members only.
-    match /kd/{id} { allow read, write: if member(); }
-    match /sys/{id} { allow read, write: if member(); }
-    match /files/{id} { allow read, write: if member(); }
+    // Save trail: one line per save (who, when, which records). Nobody can change or delete a line.
+    match /trail/{v} {
+      allow read: if admin();
+      allow create: if staff() && versioned() && v == string(getAfter(metaPath()).data.v)
+        && request.resource.data.keys().hasOnly(['by', 'at', 'k']) && request.resource.data.by == request.auth.uid
+        && request.resource.data.at == request.time && request.resource.data.k is list;
+    }
 
-    // Outgoing email and PIN changes, picked up by the KAIROS Firebase Bridge (proncrbac1) within a minute.
-    match /mq/{id} { allow create: if member(); }
+    // Uploaded papers: staff add and read; a kept file is never changed or removed by staff.
+    match /files/{id} {
+      allow read: if staff();
+      allow create: if staff() && request.resource.data.d is string && request.resource.data.d.size() <= 700000;
+      allow delete: if admin();
+    }
+
+    // People. You see your own record; only an admin sees or changes the others.
+    match /users/{uid} {
+      allow read: if admin() || (signedIn() && request.auth.uid == uid);
+      allow create, update: if admin();
+    }
+
+    // QR status pages: one page per QR code, no listing.
+    match /pub/{t} {
+      allow get: if true;
+      allow create, update: if staff() && t.matches('^[A-Za-z0-9-]{12,64}$') && request.resource.data.keys().hasOnly(['html']) && request.resource.data.html.size() <= 200000;
+    }
+
+    // "Already set up" flag only. The list of staff names is no longer public.
+    match /public/setup { allow get: if true; }
+
+    // Queues read by the KAIROS Firebase Bridge. Emails leave in the unit's name, so only an admin may queue one.
+    match /mq/{id} { allow create: if admin(); }
     match /pinq/{id} { allow create: if admin(); }
   }
 }
