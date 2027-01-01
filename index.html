@@ -17432,7 +17432,7 @@ function k63Form(d, c) {
   var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
     win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>'; };
   var paint = function () { head();
-    w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + (i + 1) + ' · ' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
+    w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
     var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
     $('k63sw').innerHTML = TAB < n - 1 ? '<button type="button" class="btn primary" id="k63sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k63sv">Save</button>'; };
   var save = function (btn, draft, go) {
@@ -17946,7 +17946,7 @@ function k66Tv(d, tab) {
       row('Result', '<span class="v5seg"><button type="button" data-k66r="Passed" class="' + (C.result === 'Passed' ? 'on' : '') + '">Passed</button><button type="button" data-k66r="Failed" class="' + (C.result === 'Failed' ? 'on' : '') + '">' + (ft() ? 'Failed · re-evaluate the revised menu' : 'Failed · evaluate the next lowest') + '</button></span>') +
       row('Findings', '<textarea data-c="remarks" style="width:100%;height:52px">' + esc(C.remarks || '') + '</textarea>') +
       row('Signed form', '<label class="k62up"><input type="file" id="k66f" hidden><span id="k66fb">' + (C.scanName ? '✓ ' + esc(C.scanName) : '⇪ Choose or drop the signed ' + (ft() ? 'evaluation form' : 'SPAF')) + '</span></label>');
-    w.querySelector('.kwb').innerHTML = '<div class="k63tabs">' + ['Prepare and route', 'Result'].map(function (t, i) { return '<span data-k66t="' + i + '" class="' + (i === tab ? 'on' : '') + '">' + (i + 1) + ' · ' + t + '</span>'; }).join('') + '</div><div class="k62b"><div class="k62g">' + b + '</div></div>';
+    w.querySelector('.kwb').innerHTML = '<div class="k63tabs">' + ['Prepare and route', 'Result'].map(function (t, i) { return '<span data-k66t="' + i + '" class="' + (i === tab ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + t + '</span>'; }).join('') + '</div><div class="k62b"><div class="k62g">' + b + '</div></div>';
     $('k66pw').innerHTML = tab === 0 ? '<button type="button" class="btn" id="k66pm">Print ▾</button>' : '';
     $('k66sw').innerHTML = tab === 0 ? '<button type="button" class="btn primary" id="k66sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k66sv">Save</button>'; };
   var pack = function () { var x = JSON.parse(JSON.stringify(R)); Object.keys(x).forEach(function (k) { if (k.charAt(0) === '_') delete x[k]; }); delete x.no; return x; };
@@ -18430,7 +18430,39 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
     return r; }; })(mdForm);
   window.kfbDataOpen = open;
 })();
-</script><style id="v148mw">
+</script><style id="v145forms">
+/* v145: one standard for every milestone userform (.kwin.v48act). Looks only; screen only.
+   Desktop and tablet; phones keep the existing full-width rules. */
+@media screen and (min-width:801px){
+ .kov .kwin.v48act.v48act.v48act:not(.krwin){width:min(760px,calc(100vw - 32px))!important;max-width:760px!important;height:min(600px,calc(96vh / var(--kz,1)))!important;max-height:calc(96vh / var(--kz,1))!important;display:flex!important;flex-direction:column!important;overflow:hidden!important}
+ .kwin.v48act>.kwt,.kwin.v48act>.v90core,.kwin.v48act>.kwf{flex:none!important}
+ .kwin.v48act>.kwb{flex:1 1 auto!important;min-height:0!important;max-height:none!important;overflow:auto!important;align-content:start}
+ .kwin.v48act>.kwf{min-height:46px;margin-top:auto}
+ /* header: same height and same control-number box */
+ .kwin.v48act .v48ah{min-height:52px}
+ .kwin.v48act .v48anx,.kwin.v48act .k62no{min-width:130px;min-height:36px;display:flex;flex-direction:column;justify-content:center;align-items:flex-end;text-align:right}
+ /* one label column, one box width, one box height */
+ .kwin.v48act .v5g,.kwin.v48act .k62g{grid-template-columns:172px minmax(0,1fr)!important;column-gap:12px!important;row-gap:8px!important;align-items:start!important}
+ .kwin.v48act .v5g>.l,.kwin.v48act .k62g>label{text-align:left!important;line-height:26px!important;white-space:normal!important;align-self:start}
+ .kwin.v48act .v5g>div:not(.l):not(:has(table)),.kwin.v48act .k62g>div:not(:has(table)){max-width:380px}
+ .kwin.v48act .v5g>div:not(.l) :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select),.kwin.v48act .k62g>div :is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select){height:26px!important;min-height:26px!important}
+ .kwin.v48act .v5g>div:not(.l)>:is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea),.kwin.v48act .k62g>div>:is(input:not([type=checkbox]):not([type=radio]):not([type=file]),select,textarea){width:100%!important}
+ .kwin.v48act :is(.v5g,.k62g)>div>:is(.v5seg,.dtw,.k63pair){display:flex!important;width:100%!important}
+ .kwin.v48act :is(.v5g,.k62g) .v5seg>button{flex:1}
+ /* one tab style */
+ .kwin.v48act :is(.v90ctabs,.k63tabs){display:flex;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;min-height:34px;flex:none;border-bottom:1px solid var(--k-bd-line-d5e2f3,#d5e2f3)}
+ .kwin.v48act .k63tabs span{display:flex;align-items:center;gap:6px;white-space:nowrap;border-bottom-width:3px!important}
+ /* one table style */
+ .kwin.v48act .kwb table{width:100%;border-collapse:collapse}
+ .kwin.v48act .kwb table th{height:26px;font-size:10px}
+ /* the upload box looks like the other boxes */
+ .kwin.v48act :is(.v5g,.k62g)>div .v48ub{display:block;width:380px;max-width:100%;height:26px!important;text-align:left;padding:0 8px!important;border:1px solid var(--k-bd-btn-line-c9d1db,#C9D1DB)!important;border-radius:6px!important}
+}
+/* numbered circle on these tabs, phones too */
+@media screen{.kwin.v48act .k63tabs span i{display:inline-grid;place-items:center;width:18px;height:18px;margin-right:6px;border:1px solid currentColor;border-radius:50%;font-style:normal;font-size:10px;pointer-events:none}}
+@media screen{.kwin.v48act .k63tabs{overflow-x:auto;overflow-y:hidden}.kwin.v48act .k63tabs span{white-space:nowrap;flex:none}}
+</style><!--/v145forms-->
+<style id="v148mw">
 #homeView .v48w>.v48tr,#homeView .v48w>.v48sum,#homeView .v48w>.v92,#homeView .v48w>.v48sheet,#homeView .v48w>.k59p{display:none!important}
 #homeView .v48w.mw-coa>.k59p{display:block!important;overflow:auto}
 body.mw-home #k59cards .k59c:not(.g){display:none}
