@@ -938,6 +938,8 @@ var TRAN = {
   perfection: [{ doc: 'Contract', to: 'HOPE', out: 'hope', back: 'approved' }],
   ntp: [{ doc: 'NTP', to: 'OVP', out: 'forwarded', back: 'back', need: ['prepared'] }],
   aprapp: [{ doc: 'APR', to: 'Approving office', out: 'out', back: 'back', need: [], prev: 'apr' }],
+  realign: [{ doc: 'RTS papers', to: 'End-user', out: 'returned', back: 'back_', rt: 1, need: [], prev: 'vstore' }],   // v155: PS-DBM papers to the end-user go through the RP
+  deliv: [{ doc: 'Documents for delivery', to: 'End-user', out: 'turnover', back: 'back_', rt: 1, need: ['advised'] }],
   coatx: [{ doc: 'Procurement documents', to: 'COA', out: 'date', back: 'back_', rt: 1, need: ['prepared', 'signed'] }],
   impl: [{ doc: 'Endorsement for implementation and payment', to: 'PSMU or end-user', out: 'date', back: 'back_', rt: 1, need: ['to', 'mdate'] }],
   spaf: [{ doc: 'Signed SPAF and endorsement letter', to: 'End-user', out: 'released', back: 'returned' },
@@ -1979,7 +1981,7 @@ function needsRfqSup_(tpl) { return tpl === 'svp' || tpl === 'lov'; }
 
 /* Step 1 is done when the mode's first document is recorded. */
 function step1Done_(tpl, d) {
-  if (['da', 'dc', 'lov', 'svp'].indexOf(tpl) >= 0) return true;   // v130: these modes start at their first milestone
+  if (['da', 'dc', 'lov', 'svp', 'dbm'].indexOf(tpl) >= 0) return true;   // v130: these modes start at their first milestone
   if (tpl === 'dc' || tpl === 'lov') return !!(d.BAC && d.BAC.Date1);
   if (tpl === 'dbm') { var v = msRows_(arguments[2])['vstore']; return !!(v && v.Done === 'Yes'); }
   if (tpl === 'svp') return !!(d.RFQ && d.RFQ.Doc_No && d.PHILGEPS);
@@ -2027,7 +2029,7 @@ var FS = {
   NOA: 'control|NOA no.|auto;supplier|Awarded supplier|supplier;amount|Amount awarded|money;prepared|Date prepared|date;issued|Date issued|date;conformed|Date conformed|date',
   POJO: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date',
   FUNDEU: 'sent|Date copy of NOA and PO / JO emailed to end-user|date;signed|Date hard copy (BUR / CAF) received from end-user|date;funded|Date funded BUR / CAF received|date;bur|BUR / CAF no.|text;ftype|BUR or CAF|text?;scan|Scan of the funded BUR / CAF|text?;scanUrl|Scan link|text?',
-  FUND: 'sent|Date emailed to end-user|date;signed|Date BUR / CAF received from end-user|date;funded|Date funded documents returned by FMS|date;bur|BUR / CAF no.|text',
+  FUND: 'sent|Date emailed to end-user|date;signed|Date BUR / CAF received from end-user|date;funded|Date funded documents returned by FMS|date;bur|BUR / CAF no.|text;ftype|BUR or CAF|text?;scan|Scan of the funded BUR / CAF|text?;scanUrl|Scan link|text?',
   CONFORM: 'issued|Date PO / JO issued to supplier|date;conformed|Date conformed by supplier|date',
   AWARD: 'supplier|Awarded supplier|supplier;amount|Amount awarded|money;kind|PO or JO|select:PO (goods)~JO (services);control|NOA no.|auto;control2|PO / JO no.|auto;prepared|Date prepared (NOA and PO / JO)|date;sbac|Date PO / JO signed by the SBAC Head|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date;term|Contract term (for the reports)|term;vat|Supplier VAT status|select:VAT-registered~Non-VAT?;sal|Salutation|text?;items|PO / JO items|text?;poPrepared|PO / JO date prepared|text?;addressee|NOA addressed to|text?;position|Position of the addressee|text?;place|Place of delivery|text?;payterm|Payment term|text?',
   ISSUE: 'issued|Date NOA and PO / JO emailed to supplier|date;ack|Date supplier acknowledged receipt|date?;conformed|Date conformed by supplier|date;pgdate|Date award posted on PhilGEPS|date?;pgref|PhilGEPS award reference no.|text?;fund|Funding document|select:CAF~BUR?;signedScan|Signed copies (scan)|text?;signedUrl|Signed copies link|text?',
@@ -2063,8 +2065,8 @@ var FS = {
   VSTORE: 'date|Date checked in the PhilGEPS Virtual Store|date;items|Items in the PR|num;avail|Items available at PS-DBM|num;notavail|Not available (RTS to end-user)|calc',
   APR: 'control|APR control no.|auto;amount|APR amount (available items only)|money;prepared|Date prepared|date;covered|Items covered|calc',
   APRAPP: 'out|Date routed for approval|date;back|Date returned approved|date',
-  CHECK: 'check|Check no.|text;prepared|Date check prepared|date;deposited|Date deposited to the PhilHealth eWallet|date',
-  ORDER: 'ref|Order ref. no. (PhilGEPS Virtual Store)|text;ordered|Date ordered online|date',
+  CHECK: 'check|Check no.|text;prepared|Date check prepared|date;deposited|Date deposited to the PhilHealth eWallet|date;slip|Proof of deposit|text?;slipUrl|Proof of deposit link|text?',
+  ORDER: 'ref|Order ref. no. (PhilGEPS Virtual Store)|text;ordered|Date ordered online|date;conf|Order confirmation|text?;confUrl|Order confirmation link|text?',
   DELIV: 'advised|Date PS-DBM advised delivery|date;turnover|Date documents turned over to end-user (contract implementation)|date',
   COA: 'coa|Date transmitted to COA|date;file|Date procurement file retained|date',
   REALIGN: 'returned|Date RTS to end-user for realignment|date;count|Items to realign (PS-DBM to SVP)|calc;newpr|New PR no. of the realigned items (when it comes in)|prlink'
@@ -2120,8 +2122,8 @@ var MS = {
         ['bur', 'BUR / CAF and FMS funding', 'Funding and order', FS.FUND, { cond: 'avail' }],
         ['check', 'Check prepared and deposited to the PhilHealth eWallet', 'Funding and order', FS.CHECK, { cond: 'avail' }],
         ['order', 'Items ordered online (PhilGEPS Virtual Store)', 'Funding and order', FS.ORDER, { cond: 'avail' }],
-        ['deliv', 'For delivery: documents turned over to end-user', 'Delivery', FS.DELIV, { cond: 'avail', lane: 'deliv', note: 'Gatepass and the rest of contract implementation are the end-user\'s.' }],
-        ['realign', 'Items not available: RTS to end-user for realignment (PS-DBM to SVP)', 'Items not available', FS.REALIGN, { cond: 'realign', note: 'The end-user realigns these items to SVP and submits a new PR. Type its PR no. here when it comes in; KAIROS links the two PRs.' }]]
+        ['realign', 'Items not available: RTS to end-user for realignment (PS-DBM to SVP)', 'Items not available', FS.REALIGN, { cond: 'realign', note: 'The end-user realigns these items to SVP and submits a new PR. Type its PR no. here when it comes in; KAIROS links the two PRs.' }],
+        ['deliv', 'For delivery: documents turned over to end-user', 'Delivery', FS.DELIV, { cond: 'avail', lane: 'deliv', note: 'Gatepass and the rest of contract implementation are the end-user\'s.' }]]
     .concat(POSTL.map(function (x) { return [x[0], x[1], x[2], x[3], Object.assign({ cond: 'avail' }, x[4])]; }))
 };
 var DOCMAP = { RFQ: { control: 'Doc_No', prepared: 'Date1', sent: 'Date2', deadline: 'Date3' },
@@ -2554,7 +2556,7 @@ function saveMilestone(token, prNo, stepId, values) {
     var st0 = msListFor_(r).filter(function (x) { return x.id === stepId; })[0];
     var post = st0 && st0.lane === 'post';
     var u = post ? authPost_(token) : authProc_(token, r);
-    if (r.Status === ST.ACK && ['da', 'dc', 'lov', 'svp'].indexOf(templateOf_(r.Mode)) >= 0) {   // v130: the first milestone's save starts the procurement (no separate routing slip)
+    if (r.Status === ST.ACK && ['da', 'dc', 'lov', 'svp', 'dbm'].indexOf(templateOf_(r.Mode)) >= 0) {   // v130: the first milestone's save starts the procurement (no separate routing slip)
       var at0 = now_(); putRow_(TAB.reg, r._row, { Status: ST.PROC, Custody: r.Processor, Routing_Slip: r.Routing_Slip || at0, Updated_By: u.name, Updated_At: at0 });
       log_(u.name, prNo, 'Procurement started', 'first milestone saved'); r = findPR_(prNo);
     }
@@ -2588,7 +2590,7 @@ function saveSteps(token, prNo, list) {
       if (st.lane !== 'proc' && !r.Processed_At) throw new Error('Delivery starts once the PO / JO or contract is conformed.');
     });
     var u = authProc_(token, r);
-    if (r.Status === ST.ACK && ['da', 'dc', 'lov', 'svp'].indexOf(templateOf_(r.Mode)) >= 0) {   // v130: the first milestone's save starts the procurement
+    if (r.Status === ST.ACK && ['da', 'dc', 'lov', 'svp', 'dbm'].indexOf(templateOf_(r.Mode)) >= 0) {   // v130: the first milestone's save starts the procurement
       var at1 = now_(); putRow_(TAB.reg, r._row, { Status: ST.PROC, Custody: r.Processor, Routing_Slip: r.Routing_Slip || at1, Updated_By: u.name, Updated_At: at1 });
       log_(u.name, prNo, 'Procurement started', 'first milestone saved'); r = findPR_(prNo);
     }
@@ -14415,7 +14417,7 @@ function k59Badge(o) { return o ? '<span class="k59b ' + o.cls + '">' + esc(o.tx
 function k59IsPost() { return S.user && (S.user.roles || []).indexOf('Post-procurement') >= 0; }
 /* ---------- processor: hand over the conformed contract ---------- */
 var K59_DOCS = ['Purchase Request', 'RFQ and quotations', 'PhilGEPS posting (if any)', 'Abstract of quotations', 'Documentary requirements', 'Notice of Award', 'PO / JO (conformed)', 'BUR / CAF (funded)', 'Technical specifications', 'Proof of email to the supplier'];
-function k59TurnQueue() { if (!S.user) return []; return myPRs().filter(function (r) { return r.Processed_At && r.Status !== ST.CANC && (!r.Turn || !r.Turn.h) && String(r.Processed_At).slice(0, 10) >= '2026-12-20'; }); }
+function k59TurnQueue() { if (!S.user) return []; return myPRs().filter(function (r) { return r.Processed_At && r.Status !== ST.CANC && !(r.Status === ST.DONE && kTpl(r.Mode) === 'dbm') && (!r.Turn || !r.Turn.h) && String(r.Processed_At).slice(0, 10) >= '2026-12-20'; }); }
 function k59Turn(d) {
   var p = d.pr, T = d.turnover || {}, docs = (T.docs && T.docs.length ? T.docs : K59_DOCS.map(function (n) { return { name: n, pages: '', on: true }; })), rem = T.remarks || '';
   var w = kWin('Hand over to post-procurement · ' + p.PR_No, '', '<small class="v48fs" style="flex:1">The conformed contract goes to post-procurement the same day as the conforme.</small><button type="button" class="btn" data-kx>Cancel</button><button type="button" class="btn primary" id="k59go">Hand over ▸</button>');
@@ -15136,7 +15138,7 @@ start = (function (orig) { return function () { return orig.apply(this, argument
 var JR_CK = '<svg class="jck" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4.5,12.5 9.5,17.5 19.5,7.5" fill="none" stroke="currentColor" stroke-width="3.6" stroke-linecap="butt" stroke-linejoin="miter"/></svg>';
 S.jr = { open: {}, sub: {}, sel: {}, last: {}, pop: null, showDone: false, showNext: false };
 try { var jrSv = JSON.parse(localStorage.getItem('jrShow') || '{}'); S.jr.showDone = !!jrSv.d; S.jr.showNext = !!jrSv.n; } catch (e) {}
-function jrLaneName(x) { var l = laneOf(x); if (l === 'post') return 'Post-procurement'; if (l === 'deliv') return 'Pre-delivery'; return x.stage || 'Procurement'; }
+function jrLaneName(x) { var l = laneOf(x); if (l === 'post') return 'Post-procurement'; if (l === 'deliv') return x.id === 'deliv' ? x.stage || 'Delivery' : 'Pre-delivery'; return x.stage || 'Procurement'; }
 /* the steps of this PR, in order: [{key, name, lane, state, at, no, can, win, ms}] */
 function jrModel(d, view) {
   var p = d.pr, post = view === 'post', nx = kNext(d, view), out = [];
@@ -17296,7 +17298,7 @@ function k40Show(r, id) {
   var rows = [['Saved', typeof fmtDT === 'function' ? fmtDT(x.doneAt || new Date()) : String(x.doneAt || '')]];
   if (x.docNo) rows.push(['Number', esc(x.docNo)]);
   k153Key(r, x).forEach(function (z) { rows.push([z[0], esc(z[1])]); });
-  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: r.pr && r.pr.Status === ST.DONE && laneOf(x) === 'post' ? 'Every procurement and post-procurement step is done. The PR is completed.' : '',
+  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: [r.pr && r.pr.Status === ST.DONE && (laneOf(x) !== 'proc' || (x.id === 'realign' && k155None(r))) ? 'Every procurement and post-procurement step is done. The PR is completed.' : '', x.id === 'realign' && !(x.values || {}).newpr ? 'When the new PR comes in, open this window again and type its PR no. on the Result tab.' : ''].filter(Boolean).join('<br>'),
         ok: nx ? 'Go to the next step: ' + nx.name + ' ▶' : 'Close', cancel: nx ? 'Close' : false })
     .then(function (y) { if (!y || !nx) return;
       setTimeout(function () { if (document.querySelector('.kd-ov')) return;   // "Route it now?" came up: that comes first
@@ -17479,7 +17481,7 @@ function k63Form(d, c) {
   win.classList.add('v48act', 'k62w');
   var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
     win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>'; };
-  var paint = function () { head();
+  var paint = function () { var ae = document.activeElement, ak = ae && w.contains(ae) && ae.dataset.k; head(); if (ak) setTimeout(function () { var e2 = w.querySelector('input[data-k="' + ak + '"]'); if (e2 && (document.activeElement === document.body || !document.activeElement)) e2.focus({ preventScroll: true }); }, 0);
     w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
     var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
     $('k63sw').innerHTML = TAB < n - 1 ? '<button type="button" class="btn primary" id="k63sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k63sv">Save</button>'; };
@@ -17904,7 +17906,7 @@ kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view],
 kComboKey = (function (orig) { return function (d, x) { var t = k64Tpl(d); if ((t === 'dc' || t === 'lov') && x && ['bacp', 'rfqd', 'rfql', 'dcrev', 'lrev', 'twg', 'noa', 'recommend', 'legal', 'contract', 'ntp'].indexOf(x.id) >= 0) return ''; return orig.apply(this, arguments); }; })(kComboKey);
 
 /* ============ v130: SVP per approved v128c · the new modes start at their first milestone (no old routing-slip step) ============ */
-var K65_NEW = ['da', 'dc', 'lov', 'svp'];
+var K65_NEW = ['da', 'dc', 'lov', 'svp', 'dbm'];
 jrModel = (function (orig) { return function (d) { var M = orig.apply(this, arguments);
   try { if (d && d.pr && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0 && Array.isArray(M)) M = M.filter(function (x) { return x.key !== 'b:route'; }); } catch (e) {} return M; }; })(jrModel);
 
@@ -17953,7 +17955,7 @@ kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view];
   return orig.apply(this, arguments); }; })(kOpenStep);
 kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.pr.Mode) === 'svp' && x && (x.id === 'rfqs' || x.id === 'award')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
 /* v130b: an acknowledged PR of these modes shows its first milestone as NOW and opens it (no "Record solicitation / routing") */
-var K65_FIRST = { da: 'Request for Price Validation', dc: 'BAC presentation', lov: 'BAC presentation', svp: 'Request for Quotation' };
+var K65_FIRST = { da: 'Request for Price Validation', dc: 'BAC presentation', lov: 'BAC presentation', svp: 'Request for Quotation', dbm: 'Check availability in the PhilGEPS Virtual Store' };
 jrModel = (function (orig) { return function (d) { var M = orig.apply(this, arguments);
   try { if (d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0 && Array.isArray(M) && !M.some(function (x) { return x.state === 'now'; })) {
     var f = M.filter(function (x) { return /^m:/.test(x.key || '') && x.state !== 'done'; })[0]; if (f) { f.state = 'now'; f.can = true; } } } catch (e) {} return M; }; })(jrModel);
@@ -18146,13 +18148,15 @@ document.addEventListener('click', function (e) { var b = e.target.closest && e.
 /* ---- what the "completed" dialog shows, and where it goes next ---- */
 function k153Key(r, x) { var v = x.values || {}, f = function (k) { return v[k] ? fmtDate(v[k]) : ''; };
   var o = { bur: [(v.ftype || 'BUR / CAF') + ' no.', [v.bur, v.funded ? 'funded ' + f('funded') : ''].filter(Boolean).join(' · ')], issue: ['Conformed', f('conformed')], awardPosting: ['PhilGEPS award reference no.', v.pgref || ''], snod: ['Intended delivery / service date', f('intended')],
-    endorse: ['Endorsed', f('enduser')], filecopy: ['File location', v.loc || ''], coatx: ['Out to COA', [f('date'), v.rcvd].filter(Boolean).join(' · ')], impl: ['Endorsed to', v.to || ''] }[x.id];
+    endorse: ['Endorsed', f('enduser')], vstore: ['Items available at PS-DBM', v.covered || ''], apr: ['APR amount (available items only)', v.amount ? '₱' + v5pe(v.amount) : ''], aprapp: ['Date returned approved', f('back')],
+    check: ['Check no.', [v.check, v.deposited ? 'deposited ' + f('deposited') : ''].filter(Boolean).join(' · ')], order: ['Order ref. no.', [v.ref, f('ordered')].filter(Boolean).join(' · ')], realign: ['Returned to end-user', [v.count ? v.count + ' item(s)' : '', f('returned')].filter(Boolean).join(' · ')], deliv: ['Turned over to end-user', f('turnover')], filecopy: ['File location', v.loc || ''], coatx: ['Out to COA', [f('date'), v.rcvd].filter(Boolean).join(' · ')], impl: ['Endorsed to', v.to || ''] }[x.id];
   return o && o[1] ? [o] : []; }
 function k153Next(r, x) { var l = laneOf(x), ms = r.ms || [];
   var mine = r.pr && (r.pr.Processor === S.user.name || S.user.roles.indexOf('Admin') >= 0), dl = ms.filter(function (y) { return laneOf(y) === 'deliv' && y.applicable !== false && !y.done; })[0] || null;
   if (l === 'post') return ms.filter(function (y) { return laneOf(y) === 'post' && y.applicable !== false && !y.done; })[0] || (mine ? dl : null);
   if (l === 'deliv' && dl) return dl;
   if (ms.some(function (y) { return laneOf(y) === 'proc' && y.applicable !== false && !y.done; })) return null;
+  if (k155None(r)) return null;
   var T = r.turnover; if (r.pr && r.pr.Processed_At && String(r.pr.Processed_At).slice(0, 10) >= '2026-12-20' && !(T && T.handedAt)) return { id: 'turn', name: 'Turnover to post-procurement' };
   return l === 'proc' ? ms.filter(function (y) { return laneOf(y) === 'deliv' && y.applicable !== false && !y.done; })[0] || null : null; }
 function k153Go(r, nx) { if (nx.id === 'turn') { k59Turn(r); return; } var v = laneOf(nx) === 'post' ? 'post' : 'assess'; if (!S.det[v] || S.det[v].pr.PR_No !== r.pr.PR_No) S.det[v] = r; kOpenStep(v, nx.id); }
@@ -18178,7 +18182,7 @@ function k153Win(d, id, tab, c) {
   var x = k62M(d, id), view = k153View(id), V = Object.assign({}, x.values || {}), o = JSON.parse(JSON.stringify(x.values || {})), L = { via: 'KAIROS', files: [] }, F;
   if (c.def) c.def(V); S.v90fOpen = { view: view, id: id }; S.det[view] = d;
   var who = view === 'post' ? (d.turnover && d.turnover.receivedBy) || S.user.name : d.pr.Processor || S.user.name, M = c.mail;
-  var lane = view === 'post' ? 'Post-procurement' : laneOf(x) === 'deliv' ? 'Pre-delivery' : 'Procurement';
+  var lane = k64Tpl(d) === 'dbm' ? jrLaneName(x) : view === 'post' ? 'Post-procurement' : laneOf(x) === 'deliv' ? 'Pre-delivery' : 'Procurement';
   var send = function () { var m = M.get(V), k = L.via !== 'Gmail', s = k153Ev(d, M.event), cp = function (l, v, w) { return k62Row(l, '<div class="k63cp"><div class="k63ro">' + esc(v || '—') + '</div><button type="button" class="btn" data-k153cp="' + w + '">Copy</button></div>'); };
     return k153G({ via: L.via }, 'via', 'Send by', [['KAIROS', 'Send from KAIROS'], ['Gmail', 'Copy to Gmail']]) + (k ? k62Row('To', '<div class="k63ro">' + esc(m.to ? m.to + (M.name ? ' · ' + M.name : '') : M.none) + '</div>') +
       k62Row('Attachments', '<label class="k62up"><input type="file" id="k153f" multiple hidden><span id="k153fb">' + (L.files.length ? '✓ ' + esc(L.files.join(', ')) : '⇪ ' + esc(M.ph)) + '</span></label>') +
@@ -18200,7 +18204,7 @@ function k153Win(d, id, tab, c) {
     change: function (e, paint) { var t = e.target; if (t.dataset.k153ck) { V[t.dataset.k153ck] = t.checked ? 'Yes' : ''; return; }
       if (t.id === 'k153f') { k63Upload(d, t.files, $('k153fb'), function (r) { r.forEach(function (f) { if (L.files.length < 4 && L.files.indexOf(f.name) < 0) L.files.push(f.name); }); paint(); }); return; }
       if (t.dataset.k153up) { var a = t.dataset.k153up.split('|'); k63Upload(d, t.files, $('k153u_' + a[0]), function (r) { V[a[0]] = r.map(function (f) { return f.name; }).join(', '); V[a[1]] = (r[0] || {}).url || ''; paint(); }); } } });
-  F.w._d = d; F.w.querySelector('.kwin').classList.add('k153w'); loadSuppliers().then(function () { if (document.body.contains(F.w) && !F.w.querySelector('.v90pm') && !/^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName)) F.paint(); }).catch(function () {});
+  F.w._d = d; F.w.querySelector('.kwin').classList.add('k153w'); k155Strip(d, F.w); loadSuppliers().then(function () { if (document.body.contains(F.w) && !F.w.querySelector('.v90pm') && !/^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName)) F.paint(); }).catch(function () {});
   if (M && !S.v6me) call('rfqMailInfo', S.token).then(function (r) { S.v6me = { email: r.email, full: '' }; S.v6can = !!r.canMail; }).catch(function () { S.v6me = {}; });
   return F;
 }
@@ -18268,13 +18272,13 @@ var K153 = {
         print: function (V) { return k63Pv('Endorsement for implementation and payment · PR ' + d.pr.PR_No, k59Endorse(d, V), d.pr.PR_No + ' Endorsement for implementation and payment'); } },
       { t: 'Result', lock: 1, rows: function (V) { return k153Fd(V, 'date', 'Date endorsed') + k153T(V, 'rcvdBy', 'Received by', 'Name on the receiving copy'); } }] }); }
 };
-function k153Has(d, id) { return !!(d && d.pr && K153[id] && (k64Tpl(d) !== 'dbm' || k153View(id) === 'post')); }
+function k153Has(d, id) { return !!(d && d.pr && K153[id]); }
 /* every way into these steps opens the new windows */
 kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view], x = d && d.pr ? k62M(d, id) : {};
   if (id === 'turn' && d) return k59Turn(d);
-  if (d && d.pr && K153[id] && x.id && x.applicable !== false && (d.pr.Status === ST.PROC || d.pr.Status === ST.DONE) && (k64Tpl(d) !== 'dbm' || k153View(id) === 'post')) return K153[id](d);
+  if (d && d.pr && K153[id] && x.id && x.applicable !== false && (d.pr.Status === ST.PROC || d.pr.Status === ST.DONE || (k64Tpl(d) === 'dbm' && d.pr.Status === ST.ACK))) return K153[id](d);
   return orig.apply(this, arguments); }; })(kOpenStep);
-kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && x && K153[x.id] && (k64Tpl(d) !== 'dbm' || laneOf(x) === 'post')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
+kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && x && K153[x.id]) return ''; return orig.apply(this, arguments); }; })(kComboKey);
 v90Bur = function (d) { return K153.bur(d); };
 v6Issue = v90Issue = function (d) { return K153.issue(d); };
 v7Snod = v90Snod = function (d) { return K153.snod(d); };
@@ -18291,15 +18295,15 @@ function k153Docs(d) { var t = k64Tpl(d), M = {}, L = K153_DOCS[t]; (d.ms || [])
   var v = function (i, k) { return !!(M[i] && M[i].values && M[i].values[k]); }, dn = function (i) { return !!(M[i] && M[i].done); }, rf = M.rfqs || M.rfqd || M.rfql || {}, cf = v('issue', 'conformed');
   var H = { 'RFQ and Annex A': !!rf.docNo, 'Request for Quotation': !!rf.docNo, 'Request for Price Validation': !!(M.price && M.price.docNo), 'Quotations received': v('quotes', 'got') || v('eligibility', 'received') || v('dcrev', 'received') || v('lrev', 'quotes'), 'PhilGEPS posting (if any)': !v('rfqs', 'pgneed') || v('rfqs', 'posted'),
     'Abstract of canvass (signed)': dn('abstract'), 'Abstract of quotations': v('lrev', 'absdate'), 'Documentary requirements': dn('eligibility') || dn('dcrev'), 'BAC presentation': dn('bacp'), 'Post-qualification report': dn('twg'), 'Notice of Award (conformed)': t === 'svp' ? cf && !!(M.award && M.award.docNo) : v('noa', 'conformed'),
-    'Signed resolution': dn('recommend'), 'Legal clearance': dn('legal'), 'PO / JO (conformed)': cf, 'Job Order (conformed)': cf, 'Notice to Proceed (conformed)': v('ntp', 'conformed'), 'Funded BUR / CAF': v('bur', 'bur'), 'Proof of email to the supplier': v('issue', 'issued'), 'PhilGEPS posting of award': dn('awardPosting'), 'SNOD / SNOSS': !!(M.snod && M.snod.docNo) };
-  return L.concat(M.awardPosting && M.awardPosting.applicable ? ['PhilGEPS posting of award'] : [], ['SNOD / SNOSS']).map(function (n) { var h = H[n] === undefined ? true : H[n]; return { name: n, pages: '', on: h, has: h }; }); }
+    'Signed resolution': dn('recommend'), 'Legal clearance': dn('legal'), 'PO / JO (conformed)': cf, 'Job Order (conformed)': cf, 'Notice to Proceed (conformed)': v('ntp', 'conformed'), 'Funded BUR / CAF': v('bur', 'bur'), 'Proof of email to the supplier': v('issue', 'issued'), 'PhilGEPS posting of award': dn('awardPosting'), 'SNOD / SNOSS': !!(M.snod && M.snod.docNo), 'APR (approved)': dn('aprapp'), 'Check and proof of deposit to the eWallet': dn('check'), 'Order confirmation (PhilGEPS Virtual Store)': dn('order') };
+  return L.concat(M.awardPosting && M.awardPosting.applicable ? ['PhilGEPS posting of award'] : [], t === 'dbm' ? [] : ['SNOD / SNOSS']).map(function (n) { var h = H[n] === undefined ? true : H[n]; return { name: n, pages: '', on: h, has: h }; }); }
 function k153Turn(d) {
   var p = d.pr, T = d.turnover || {}, got = !!T.receivedAt, conf = k62M(d, 'issue').values ? k62M(d, 'issue').values.conformed || '' : '', known = k153Docs(d); S.det.assess = d;
   var docs = T.docs && T.docs.length ? T.docs.map(function (x) { var k = known.filter(function (z) { return z.name === x.name; })[0]; return { name: x.name, pages: x.pages || '', on: !!x.on, has: !!(k && k.has) }; }) : known, rem = T.remarks || '', sb = (T.sentBack || []).slice(-1)[0];
   if (!conf) (d.ms || []).forEach(function (x) { if (!conf && x.values && x.values.conformed) conf = x.values.conformed; });
   var w = kWin('Turnover to post-procurement · ' + p.PR_No, '', '<span style="flex:1"></span>' + (got ? '<button type="button" class="btn" data-kx>Close</button>' : '<button type="button" class="btn primary" id="k153ts">Save</button>')), win = w.querySelector('.kwin'); win.classList.add('v48act', 'k62w', 'k153w');
-  win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>Turnover to post-procurement</h2><p>Procurement · with ' + esc(p.Processor || S.user.name) + '</p></div><div class="k62no"><small>Conforme</small><b>' + esc(conf ? fmtDate(conf) : '—') + '</b></div></div><button type="button" data-kx aria-label="Close">×</button>';
-  var dis = got ? ' disabled' : '', O = JSON.stringify([docs, rem]);
+  win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>Turnover to post-procurement</h2><p>' + (k64Tpl(d) === 'dbm' ? 'Turnover' : 'Procurement') + ' · with ' + esc(p.Processor || S.user.name) + '</p></div><div class="k62no"><small>' + (k64Tpl(d) === 'dbm' ? 'APR control no.' : 'Conforme') + '</small><b>' + esc(k64Tpl(d) === 'dbm' ? k155Apr(d)[1] : conf ? fmtDate(conf) : '—') + '</b></div></div><button type="button" data-kx aria-label="Close">×</button>';
+  k155Strip(d, w); var dis = got ? ' disabled' : '', O = JSON.stringify([docs, rem]);
   var draw = function () { var bx = w.querySelector('.kwb'), y = bx.scrollTop;
     bx.innerHTML = '<div class="k62b"><table class="k63tx k153doc"><tr><th style="width:34px"></th><th>Document</th><th style="width:120px">Source</th><th style="width:70px">Pages</th></tr>' + docs.map(function (x, i) { return '<tr><td><input type="checkbox" data-on="' + i + '" aria-label="' + esc(x.name || 'Paper') + '"' + (x.on ? ' checked' : '') + dis + '></td><td>' + (x.add && !got ? '<input data-nm="' + i + '" value="' + esc(x.name) + '" aria-label="Name of the paper" placeholder="Name of the paper">' : esc(x.name)) + '</td><td class="' + (x.has ? 'ok' : 'amb') + '">' + (x.has ? '✓ in KAIROS' : 'not in KAIROS') + '</td><td><input data-pg="' + i + '" value="' + esc(x.pages) + '" inputmode="numeric" aria-label="Pages, ' + esc(x.name) + '"' + dis + '></td></tr>'; }).join('') + '</table>' +
       (got ? '' : '<button type="button" class="btn" id="k153ta" style="margin:6px 0 10px">＋ Add a paper</button>') + '<div class="k62g">' + k153R('To', (T.to && T.to !== 'Post-procurement' ? T.to + ' · ' : '') + 'Post-procurement') + k153R('Date turned over', T.handedAt ? fmtDT(T.handedAt) : '', 'Stamped when you save.') +
@@ -18320,9 +18324,53 @@ jrModel = (function (orig) { return function (d, view) { var M = orig.apply(this
   try { var p = d.pr, T = d.turnover || null; if (!p.Processed_At || p.Status === ST.CANC || (!T && String(p.Processed_At).slice(0, 10) < '2026-12-20')) return M;
     var post = (d.ms || []).filter(function (x) { return laneOf(x) !== 'proc'; }).map(function (x) { return 'm:' + x.id; }), i = -1; M.some(function (s, k) { if (post.indexOf(s.key) >= 0) { i = k; return true; } return false; }); if (i < 0) return M;
     var done = !!(T && T.receivedAt), out = !!(T && T.handedAt), R = (S.user && S.user.roles) || [], mine = String(p.Processor).toLowerCase() === String(S.user.name).toLowerCase() || R.indexOf('Admin') >= 0 || R.indexOf('Supervisor') >= 0;
-    M.splice(i, 0, { key: 'b:turn', name: 'Turnover to post-procurement', lane: M[i - 1] ? M[i - 1].lane : 'Procurement', state: done ? 'done' : 'now', at: done ? T.receivedAt : out ? T.handedAt : '', sub: done ? 'received by ' + (T.receivedBy || 'post-procurement') : out ? 'waiting for ' + (T.to || 'post-procurement') + ' to receive' : '', can: view !== 'post' && mine }); } catch (e) { console.log('turn row', e); } return M; }; })(jrModel);
+    M.splice(i, 0, { key: 'b:turn', name: 'Turnover to post-procurement', lane: k64Tpl(d) === 'dbm' ? 'Turnover' : M[i - 1] ? M[i - 1].lane : 'Procurement', state: done ? 'done' : 'now', at: done ? T.receivedAt : out ? T.handedAt : '', sub: done ? 'received by ' + (T.receivedBy || 'post-procurement') : out ? 'waiting for ' + (T.to || 'post-procurement') + ' to receive' : '', can: view !== 'post' && mine }); } catch (e) { console.log('turn row', e); } return M; }; })(jrModel);
 jrOpen = (function (orig) { return function (view, key) { if (key === 'b:turn') { if (S.det[view]) k59Turn(S.det[view]); return; } return orig.apply(this, arguments); }; })(jrOpen);
 
+
+/* ============ v155: the PS-DBM windows, per the approved mockup v155. One milestone per window, tabs prepare → send / route → record. ============ */
+function k155Apr(d) { return ['APR control no.', k62M(d, 'apr').docNo || 'given on save']; }
+function k155Amt(d) { var a = (k62M(d, 'apr').values || {}).amount; return a ? '₱' + v5pe(String(a).replace(/,/g, '')) : ''; }
+function k155N(V, k, l) { return k62Row(l, '<input data-k="' + k + '" value="' + esc(V[k] || '') + '" inputmode="numeric" autocomplete="off">'); }
+function k155Slip(d, pv) { return function () { if (!k62M(d, 'vstore').done) { notify('w', 'Save first', 'The slip prints only what is saved.'); return; }
+  if (pv) v90OpenPv('Routing slip · PR ' + d.pr.PR_No, routingSlip(d, rtVals(d), false), function () { kRouteSlip(d); }); else kRouteSlip(d); }; }
+function k155None(r) { return !(r.ms || []).some(function (y) { return laneOf(y) === 'post' && y.applicable !== false; }); }   // no item available: nothing to turn over
+Object.assign(K153, {
+  vstore: function (d) { return k153Win(d, 'vstore', 0, { pill: ['PR no.', d.pr.PR_No], start: function () { return 0; }, tabs: [{ t: 'Check', rows: function (V) {
+    var ok = /^\d+$/.test(V.items || '') && /^\d+$/.test(V.avail || ''), n = ok ? Math.max(0, Number(V.items) - Number(V.avail)) : '';
+    return k153D(V, 'date', 'Date checked in the PhilGEPS Virtual Store') + k155N(V, 'items', 'Items in the PR') + k155N(V, 'avail', 'Items available at PS-DBM') +
+      k153R('Not available (RTS to end-user)', n === '' ? '' : String(n), n === '' ? 'Worked out once both counts are in.' : n > 0 ? '<span class="amb">' + n + ' item(s) not available: returned to the end-user (RTS) for realignment to SVP.</span>' : '<span class="ok">All items available.</span>'); },
+    print: function () { return [['Routing slip · Print preview › Print', k155Slip(d, 1)], ['Save PDF', k155Slip(d)]]; } }] }); },
+  apr: function (d) { var x = k62M(d, 'apr'); return k153Win(d, 'apr', 0, { pill: k155Apr(d), start: function () { return 0; }, tabs: [{ t: 'Prepare', rows: function (V) {
+    return k153R('Items covered', (x.values || {}).covered) + k153T(V, 'amount', 'APR amount (available items only)', '0.00') + k153D(V, 'prepared', 'Date prepared'); } }] }); },
+  aprapp: function (d) { return k153Win(d, 'aprapp', 0, { pill: k155Apr(d), start: function () { return 0; }, tabs: [{ t: 'Route', rows: function (V) {
+    return k62Row('Routing', k153Route(d, 'aprapp', 'assess', 'completes this milestone', 'The routing opens after the APR is prepared.')) + k153Fd(V, 'out', 'Date routed for approval') + k153Fd(V, 'back', 'Date returned approved'); } }] }); },
+  check: function (d, tab) { return k153Win(d, 'check', tab, { pill: k155Apr(d), start: function (V) { return V.check && V.prepared ? 1 : 0; }, tabs: [
+    { t: 'Prepare', rows: function (V) { return k153R('APR amount (available items only)', k155Amt(d)) + k153T(V, 'check', 'Check no.') + k153D(V, 'prepared', 'Date check prepared'); } },
+    { t: 'Result', rows: function (V) { return k153D(V, 'deposited', 'Date deposited to the PhilHealth eWallet') + k153Up(V, 'slip', 'slipUrl', 'Proof of deposit', 'Choose or drop the scan', 'Optional'); } }] }); },
+  order: function (d) { return k153Win(d, 'order', 0, { pill: k155Apr(d), start: function () { return 0; }, tabs: [{ t: 'Order', rows: function (V) {
+    return k153R('Items covered', (k62M(d, 'apr').values || {}).covered) + k153D(V, 'ordered', 'Date ordered online') + k153T(V, 'ref', 'Order ref. no. (PhilGEPS Virtual Store)') + k153Up(V, 'conf', 'confUrl', 'Order confirmation', 'Choose or drop the file', 'Optional'); } }] }); },
+  realign: function (d, tab) { return k153Win(d, 'realign', tab, { pill: ['PR no.', d.pr.PR_No], start: function () { return k153In(d, 'realign') ? 1 : 0; }, tabs: [
+    { t: 'Prepare and route', rows: function (V) { return k153R('Items to realign (PS-DBM to SVP)', (k62M(d, 'realign').values || {}).count) + k62Row('Routing', k153Route(d, 'realign', 'assess', 'completes this milestone', 'The routing opens after the Virtual Store check is saved.')); } },
+    { t: 'Result', lock: 1, rows: function (V) { return k153Fd(V, 'returned', 'Date RTS to end-user for realignment') + k153T(V, 'newpr', 'New PR no. of the realigned items (when it comes in)', 'e.g. 27-0012', 'Optional for now. KAIROS links the two PRs.'); } }] }); },
+  deliv: function (d) { return k153Win(d, 'deliv', 0, { pill: k155Apr(d), start: function () { return 0; }, tabs: [{ t: 'Prepare and route', rows: function (V) {
+    return k153D(V, 'advised', 'Date PS-DBM advised delivery') + k62Row('Routing', k153Route(d, 'deliv', 'assess', 'completes this milestone', 'The routing opens after this tab is saved.')) +
+      k153Fd(V, 'turnover', 'Date documents turned over to end-user (contract implementation)', 'Filled by the routing only. Gatepass and the rest of contract implementation are the end-user\'s.'); } }] }); }
+});
+K153.bur = (function (orig) { return function (d, tab) { if (k64Tpl(d) !== 'dbm') return orig.apply(this, arguments);
+  var p = d.pr, apr = k62M(d, 'apr').docNo || '', eu = (d.memo || {}).euc || {}, ft = function (V) { return V.ftype || 'CAF'; };
+  var mail = function (V) { return { to: firstEmailC(eu.contact || eu.email || ''), cc: (S.v6me || {}).email || '', subject: p.PR_No + ' | Approved APR – for ' + ft(V),
+    body: 'Dear ' + (p.End_User || p.Office || 'Sir/Madam') + ',\n\nAttached is the approved Agency Procurement Request (' + apr + ') for the ' + (p.Particulars || '') + ', in the amount of ' + (k155Amt(d) || '—') + '.\n\nKindly prepare the ' + (ft(V) === 'BUR' ? 'Budget Utilization Request (BUR)' : 'Certificate of Availability of Funds (CAF)') + ' and send us the signed hard copy, so we can process the funding and order the items from PS-DBM.\n\nThank you.\n\nRespectfully yours,\n' + String(S.user.name || '').toUpperCase() + '\nProcurement Unit, PRO NCR' }; };
+  return k153Win(d, 'bur', tab, { pill: k155Apr(d), def: function (V) { if (!V.ftype) V.ftype = /^OVP/i.test(p.Office || '') ? 'BUR' : 'CAF'; },
+    start: function (V) { return !V.sent ? 0 : !k153In(d, 'bur') ? 1 : 2; },
+    mail: { get: mail, kind: 'bur', event: 'Approved copies emailed to end-user', key: 'sent', label: 'Date emailed to end-user', name: p.End_User || '', none: 'No email for ' + (p.End_User || p.Office || 'the end-user') + ' in the master data (end-users)', ph: 'Choose or drop the approved APR' },
+    tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { v90OpenPv('Email to the end-user', k153Mail(mail(V)), null); }]]; } },
+      { t: 'Hard copy from the end-user', rows: function (V) { return k153G(V, 'ftype', 'BUR or CAF', ['BUR', 'CAF']) + k153D(V, 'signed', 'Date BUR / CAF received from end-user') + k62Row('Routing to FMS', k153Route(d, 'bur', 'assess', 'unlocks the next tab', 'The routing opens after the hard copy is received and this tab is saved.')); } },
+      { t: 'Result', lock: 2, rows: function (V) { return k153Fd(V, 'funded', 'Date funded documents returned by FMS') + k153T(V, 'bur', 'BUR / CAF no.', 'e.g. 27-01-0015') + k153Up(V, 'scan', 'scanUrl', 'Scan of the funded BUR / CAF', 'Choose or drop the scan', 'Optional'); } }] }); }; })(K153.bur);
+K153_DOCS.dbm = ['Purchase Request', 'APR (approved)', 'Funded BUR / CAF', 'Check and proof of deposit to the eWallet', 'Order confirmation (PhilGEPS Virtual Store)'];
+/* the PR strip under the title, as in the mockup */
+function k155Strip(d, w) { if (k64Tpl(d) !== 'dbm') return; var p = d.pr, win = w.querySelector('.kwin'); win.classList.add('k155w');
+  win.querySelector('.kwt').insertAdjacentHTML('afterend', '<div class="k155s">' + [['PR', p.PR_No], ['Project', p.Particulars], ['End-user', p.End_User], ['Mode', p.Mode], ['ABC', '₱' + peso(p.ABC)], ['Supplier', 'Procurement Service - DBM']].map(function (x) { return '<div><b>' + x[0] + '</b><span>' + esc(x[1] || '—') + '</span></div>'; }).join('') + '</div>'); }
 
 /* ============ v128: locked steps (all modes, approved 1 Jan 2027) — a step whose earlier steps are not done yet opens a dialog
    listing what has to be done first, with a button that goes there. A step already started or done still opens. ============ */
@@ -19083,12 +19131,6 @@ body:has(.kov) #k59cards{display:none}
 #k59cards{left:8px!important;right:8px!important;max-width:none!important}#k59cards .k59c{width:auto!important;max-width:none!important}
 }
 </style><!--/v153afterpo-->
-<style id="textsize">
-.ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
-#lkBot .lkn:not(:empty){font-size:10px}
-.mw dt{font-size:11px}.mw-next small{font-size:10px}
-#appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
-</style><!--/textsize-->
 <style id="regcols">
 @media(min-width:1101px){#numView .lkcu{display:table-cell!important}}
 @media(min-width:801px){#numView .kpen-h,#numView .kpen-c{display:table-cell;width:72px;min-width:72px;text-align:center}#numView #regBody td.kpen-c{padding-left:2px!important;padding-right:8px!important}#numView #regBody tr.lkon .kpen{visibility:visible}#numView #regBody .kpen{width:auto;white-space:nowrap}}
@@ -19182,5 +19224,17 @@ body:has(.kov) #k59cards{display:none}
 }
 .k5 table th:first-child,.k5 table td.n{white-space:nowrap!important;overflow-wrap:normal!important}
 </style><!--/v154fix-->
+<style id="v155psdbm">
+.k155s{display:grid;grid-template-columns:1fr 1fr;gap:2px 24px;flex:none;padding:8px 16px;background:var(--k155b,rgba(128,128,128,.09));font-size:11px;line-height:1.35}
+.k155s div{display:grid;grid-template-columns:72px minmax(0,1fr)}.k155s b{font-weight:400;color:var(--muted)}.k155s span{overflow-wrap:anywhere}
+.k155w .k62g>label,.k155w .k153lk>label{line-height:1.35!important;padding-top:6px}
+@media(max-width:760px){.k155s{grid-template-columns:minmax(0,1fr)}.k155w .k62g>label,.k155w .k153lk>label{padding-top:0}}
+</style><!--/v155psdbm-->
+<style id="textsize">
+.ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
+#lkBot .lkn:not(:empty){font-size:10px}
+.mw dt{font-size:11px}.mw-next small{font-size:10px}
+#appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
+</style><!--/textsize-->
 </body>
 </html>
