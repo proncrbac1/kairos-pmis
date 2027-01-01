@@ -18392,8 +18392,6 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
     try { var mm = $('kMoreMenu'), old = mm && mm.querySelector('[data-kfbd]'); if (old) old.remove();
       if (mm && mdIsAdmin()) { var bt = document.createElement('button'); bt.type = 'button'; bt.dataset.kfbd = '1'; bt.textContent = 'Data and backup'; bt.onclick = function () { kMenus(null); open(); };
         var set = mm.querySelector('[data-v="set"]'); var sep = set && set.previousElementSibling && set.previousElementSibling.classList.contains('sep') ? set.previousElementSibling : set; if (sep) mm.insertBefore(bt, sep); else mm.appendChild(bt); } } catch (e) {}
-      if (!document.getElementById('kfbTest')) { var tb = document.createElement('div'); tb.id = 'kfbTest'; tb.textContent = 'Testing · KAIROS is still being tested. Records entered now are test records and may be cleared before launch.';
-        tb.style.cssText = 'background:#fff;color:#a16207;border-bottom:1px solid #f0e2c0;font-size:11.5px;text-align:center;padding:3px 8px'; document.body.insertBefore(tb, document.body.firstChild); }
     return x; }); }; })(start);
   /* v134 sign-in: type the name once; this computer then suggests the names used on it */
   (function () {
