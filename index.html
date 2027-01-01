@@ -18388,10 +18388,19 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
         '<table><thead><tr><th>Date and time</th><th>Who</th><th>What was saved</th></tr></thead><tbody>' + (rows.map(function (x) { return '<tr><td>' + esc(new Date(x.at).toLocaleString('en-US', { timeZone: 'Asia/Manila', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })) + '</td><td>' + esc(x.by) + '</td><td>' + esc(x.w) + '</td></tr>'; }).join('') || '<tr><td colspan="3">Nothing saved yet.</td></tr>') + '</tbody></table><p class="l">The latest 200 saves. Nobody can edit or delete a line from KAIROS, not even the admin.</p>';
     }).catch(function (e) { $('kfbt').innerHTML = '<span class="red">' + esc(e.message) + '</span>'; });
   }
+  /* v151: "Data and backup" (admin only) is put back whenever the menu is rebuilt. A page reload used to sign in before this script ran, and the item was missing. */
+  function kfbMenuItem() {
+    try { var nv = $('tnav'), mm = $('kMoreMenu'), have = nv && nv.querySelector('[data-kfbd]'), want = !!(mm && S.token && S.user && mdIsAdmin());
+      if (!want) { if (have) have.remove(); return; }
+      if (have) return;
+      var bt = document.createElement('button'); bt.type = 'button'; bt.dataset.kfbd = '1'; bt.textContent = 'Data and backup'; bt.onclick = function () { kMenus(null); open(); };
+      var set = mm.querySelector('[data-v="set"]'); if (set && set.parentNode === mm) { var sep = set.previousElementSibling; mm.insertBefore(bt, sep && sep.classList.contains('sep') ? sep : set); } else mm.appendChild(bt);
+    } catch (e) { console.log('data menu', e); }
+  }
+  if ($('tnav')) new MutationObserver(kfbMenuItem).observe($('tnav'), { childList: true, subtree: true });
+  kfbMenuItem();
   start = (function (orig) { return function () { return orig.apply(this, arguments).then(function (x) {
-    try { var mm = $('kMoreMenu'), old = mm && mm.querySelector('[data-kfbd]'); if (old) old.remove();
-      if (mm && mdIsAdmin()) { var bt = document.createElement('button'); bt.type = 'button'; bt.dataset.kfbd = '1'; bt.textContent = 'Data and backup'; bt.onclick = function () { kMenus(null); open(); };
-        var set = mm.querySelector('[data-v="set"]'); var sep = set && set.previousElementSibling && set.previousElementSibling.classList.contains('sep') ? set.previousElementSibling : set; if (sep) mm.insertBefore(bt, sep); else mm.appendChild(bt); } } catch (e) {}
+    kfbMenuItem();
     return x; }); }; })(start);
   /* v134 sign-in: type the name once; this computer then suggests the names used on it */
   (function () {
