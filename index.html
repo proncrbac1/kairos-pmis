@@ -1824,6 +1824,8 @@ var SERIES = {
         note: 'Last PO number (test series). Resets every month.' },
   JO: { re: /^(\d{2}-\d{2})-(\d{3}) NCR-P$/, make: function (k, n) { return k + '-' + pad_(n, 3) + ' NCR-P'; }, key: function (d) { return d.slice(2, 4) + '-' + d.slice(5, 7); },
         note: 'Last JO number (test series). Resets every month.' },
+  RPV: { re: /^RPV-NCR-(\d{2})-(\d{4})$/, make: function (k, n) { return 'RPV-NCR-' + k + '-' + pad_(n, 4); }, key: function (d) { return d.slice(2, 4); },
+         note: 'Last Request for Price Validation number (DA). Resets every year.' },
   SPAF: { re: /^SPAF-NCR-(\d{2})-(\d{3})$/, make: function (k, n) { return 'SPAF-NCR-' + k + '-' + pad_(n, 3); }, key: function (d) { return d.slice(2, 4); },
           note: 'Last SPAF number. Resets every year.' },
   NTP: { re: /^NTP-NCR-()(\d{4})$/, make: function (k, n) { return 'NTP-NCR-' + pad_(n, 4); }, key: function () { return ''; },
@@ -2021,6 +2023,7 @@ var FS = {
   NTP: 'control|NTP no.|auto;forwarded|Date NTP forwarded for approval|date;back|Date returned to PU|date',
   PERF: 'hope|Date endorsed to HOPE for approval|date;approved|Date returned to PU (approved)|date;notarized|Date signed and notarized by winning bidder|date',
   LEGAL: 'out|Date endorsed to Legal Office|date;back|Date returned to PU|date',
+  RPV: 'prepared|Date prepared|date;sent|Date sent|date;quoted|Date of quotation|date;deadline|Deadline|date?;supplier|Identified supplier|supplier;amount|Quoted amount|money',
   PAY: 'paymode|Payment mode|select:Petty cash / reimbursement (end-user processes)~Regular disbursement (PU processes)',
   BURDA: 'supplier|Supplier, from the Supplier Directory|supplier;amount|Amount|money;bur|BUR / CAF no.|text;prepared|Date prepared|date;conformed|Date conformed by supplier|date;term|Contract term (for the reports)|term',
   VSTORE: 'date|Date checked in the PhilGEPS Virtual Store|date;items|Items in the PR|num;avail|Items available at PS-DBM|num;notavail|Not available (RTS to end-user)|calc',
@@ -2050,9 +2053,9 @@ var MS = {
         ['bur', 'Approved NOA and PO / JO to the end-user (BUR / CAF)', 'Award and contract', FS.FUNDEU],
         ['issue', 'NOA and PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE]].concat(TAILS),
   da: [['payMode', 'Identify payment mode', 'Procurement', FS.PAY, { note: 'DA applies up to ₱200,000. Petty cash: ₱15,000 and below. Regular disbursement: PU processes at any amount.' }],
-       ['price', 'Request for price validation', 'Procurement', FS.RFQ, { doc: 'RFQ' }],
-       ['eligibility', 'Documentary requirements (PhilGEPS, PhilHealth contribution proof, latest 3 months)', 'Procurement', FS.ELIG],
-       ['contract', 'Contract approval and BUR / CAF', 'Contract', FS.BURDA],
+       ['price', 'Request for Price Validation', 'Procurement', FS.RPV, { series: 'RPV' }],
+       ['eligibility', 'Documentary requirements', 'Procurement', FS.ELIG, { note: 'PhilGEPS registration; PhilHealth contribution for the 3 months before the date of quotation.' }],
+       ['contract', 'PO / JO (no NOA) and BUR / CAF', 'Contract', FS.BURDA, { copy: { from: 'price', map: { supplier: 'supplier', amount: 'amount' } } }],
        ['conform', 'Supplier conformity', 'Contract', FS.ONE]].concat(TAILS),
   dc: [['bac', 'Presentation to BAC (through SBAC)', 'Procurement', FS.SBAC, { doc: 'BAC' }],
        ['rfq', 'Request for Quotation (direct canvass)', 'Procurement', FS.RFQ, { doc: 'RFQ' }],
@@ -7180,6 +7183,15 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .kwin,.kwin input,.kwin select,.kwin button,.kwin textarea{font-family:Calibri,Carlito,'Segoe UI',sans-serif!important}
 .kwin{font-size:13px!important}.kwin small,.kwin .v90cap,.kwin .v5h,.kwin th,.kwin .l.s{font-size:11.5px!important}
 .kwin .kwb{flex:1 1 auto;min-height:0}
+
+.kwin.k62w{width:min(760px,calc(100vw - 32px))!important;max-width:760px!important}
+.k62w .kwt{display:flex;align-items:center;gap:10px}.k62w .v48ah{display:flex;align-items:center;gap:10px;flex:1}.k62no{margin-left:auto;border:1px solid #c9d8ee;background:#fff;border-radius:6px;padding:2px 10px;text-align:right}.k62no small{display:block;font-size:11px;color:#6b7482}
+.k62core{display:flex;gap:18px;padding:7px 14px;border-bottom:1px solid #e6eaf0}.k62core small{display:block;color:#6b7482}
+.k62b{padding:12px 14px}.k62g{display:grid;grid-template-columns:170px 1fr;gap:8px 12px;align-items:center}.k62g>label{color:#3b4452;text-align:right}
+.k62g input,.k62g select{border:1px solid #cfd6e0;border-radius:4px;padding:4px 7px;font:inherit}.k62cap{color:#6b7482;font-size:11.5px;margin-top:2px}
+.k62up{display:flex;align-items:center;min-height:28px;border:1px dashed #b8c2d0;border-radius:4px;padding:4px 7px;color:#6b7482;cursor:pointer}
+.k62t{border-collapse:collapse;width:100%}.k62t td{border:1px solid #e1e7ef;padding:4px 8px}.k62w .ok{color:#15803d}.k62w .red{color:#c62828}
+.k62w *{box-sizing:border-box}.k62g>div{min-width:0}.k62g select,.k62g input{max-width:100%}
 
 </style>
 </head>
@@ -16937,6 +16949,80 @@ k57Paper = (function (orig) { return function (d, R, c, ci) { var h = String(ori
   return h.replace('SPAF NO.', 'FORM NO.').replace('SPAF-(on save)', 'FT-(on save)').replace(' · Annex B', '').replace('Technical Responsiveness Evaluation', 'Pre-Award Technical Verification')
     .replace(/<div class="sc">II\. SAMPLE \/ PROOF SUBMISSION<\/div><table>[\s\S]*?<\/table>/, sec2)
     .replace('that the menu presented has been evaluated', 'that the menu presented has been evaluated'); }; })(k57Paper);
+
+/* ============ v127 stage 4: DA windows (approved v119) — Request for Price Validation · Documentary requirements ============ */
+function k62M(d, id) { return ((d.ms || []).filter(function (x) { return x.id === id; })[0]) || {}; }
+function k62Months(q) { var m = String(q || '').match(/^(\d{4})-(\d{2})/); if (!m) return []; var y = +m[1], mo = +m[2], L = [];
+  for (var i = 3; i >= 1; i--) { var yy = y, mm = mo - i; while (mm < 1) { mm += 12; yy--; } L.push(MONTHS[mm - 1] + ' ' + yy); } return L; }
+function k62Win(d, title, sub, pill, body, foot) {
+  var w = kWin(title + ' · ' + d.pr.PR_No, '', foot), win = w.querySelector('.kwin'); win.classList.add('v48act', 'k62w');
+  win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(title) + '</h2><p>' + esc(sub) + '</p></div>' + (pill ? '<div class="k62no"><small>' + pill[0] + '</small><b>' + esc(pill[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>';
+  w.querySelector('.kwb').innerHTML = '<div class="k62b">' + body + '</div>';
+  return w; }
+function k62Row(l, inner, cap) { return '<label>' + l + '</label><div>' + inner + (cap ? '<div class="k62cap">' + cap + '</div>' : '') + '</div>'; }
+function k62Date(k, v) { return '<input type="date" data-k="' + k + '" value="' + esc(v || '') + '" style="width:160px">'; }
+function k62Save(d, id, V, btn) { busy(btn, true, 'Saving…');
+  return call('saveSteps', S.token, d.pr.PR_No, [[id, V]]).then(function (r) { S.det.assess = r; try { afterAction('assess', r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {} return r; })
+    .catch(function (er) { busy(btn, false); notify('e', "Couldn't save " + d.pr.PR_No, er.message); }); }
+function k62Upload(d, inp, box) { var f = inp.files && inp.files[0]; if (!f) return; var rd = new FileReader();
+  rd.onload = function () { var b64 = String(rd.result).split(',')[1]; box.textContent = 'Uploading ' + f.name + '…';
+    call('savePrFile', S.token, d.pr.PR_No, f.name, f.type || 'application/pdf', b64).then(function () { box.innerHTML = '<span class="ok">✓ ' + esc(f.name) + '</span>'; }).catch(function (er) { box.textContent = 'Upload failed: ' + er.message; }); };
+  rd.readAsDataURL(f); }
+function k62RpvPaper(d, V, no) { var p = d.pr, it = (d.rfqForm && d.rfqForm.items) || [], s = (S.sup || []).filter(function (x) { return x.id === V.supplier; })[0] || {};
+  var rows = it.length ? it.map(function (x) { return '<tr><td style="text-align:center">' + esc(x.qty || '') + '</td><td style="text-align:center">' + esc(x.unit || '') + '</td><td>' + esc(x.desc || '') + '</td><td></td><td></td></tr>'; }).join('') : '<tr><td style="text-align:center">1</td><td style="text-align:center">lot</td><td>' + esc(p.Particulars || '') + '</td><td></td><td></td></tr>';
+  return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<p style="text-align:center;margin:10pt 0 2pt"><b style="font-size:14pt">REQUEST FOR PRICE VALIDATION</b><br>' + esc(no || 'RPV-(on save)') + '</p>' +
+    '<p>' + (k60Date(V.prepared) || '_______________') + '</p><p><b>' + esc(String(s.rep || '[NAME OF REPRESENTATIVE]').toUpperCase()) + '</b><br>' + esc(s.des || 'Authorized Representative') + '<br><b>' + esc(s.name || '[SUPPLIER]') + '</b><br>' + esc(s.addr || '') + '</p>' +
+    '<p>The PhilHealth Regional Office NCR (PRO NCR) requests the validation of the price of the item(s) below for Direct Acquisition under RA 12009 and its IRR. Please state your best price, sign, and return this form on or before <b>' + (k60Date(V.deadline) || '_______________') + '</b>, together with your PhilGEPS registration and proof of PhilHealth contribution for the latest three (3) months.</p>' +
+    '<table class="k60lt"><tr><th style="width:8%">Qty</th><th style="width:10%">Unit</th><th>Description</th><th style="width:16%">Unit price</th><th style="width:16%">Total</th></tr>' + rows + '</table>' +
+    '<p style="margin-top:10pt">Approved Budget for the Contract: <b>₱' + peso(p.ABC) + '</b> · PR No. ' + esc(p.PR_No) + '</p><p style="margin-top:26pt"><b>[NAME OF HEAD, PROCUREMENT UNIT]</b><br>Head, Procurement Unit<br>PRO NCR</p>' +
+    '<p style="margin-top:18pt">Submitted by: ______________________ &nbsp; Signature: ______________ &nbsp; Date: ____________</p></div>' + k60Ft() + '</div>'; }
+
+function k62Rpv(d) {
+  var x = k62M(d, 'price'), V = Object.assign({}, x.values || {}), O = JSON.stringify(V), no = x.docNo || '', ABC = Number(d.pr.ABC) || 0;
+  if (!V.prepared) V.prepared = todayISO();
+  var draw = function () { var a = Number(String(V.amount || '').replace(/[^0-9.]/g, '')) || 0, sup = (S.sup || []).filter(function (s) { return s.id === V.supplier; })[0];
+    return '<div class="k62g">' + k62Row('RPV no.', '<b>' + esc(no || 'given on save') + '</b>', 'Own series, RPV-NCR-YY-####') +
+      k62Row('Identified supplier', '<select data-k="supplier" style="width:100%"><option value="">— choose from the Supplier Directory —</option>' + (S.sup || []).map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === V.supplier ? ' selected' : '') + '>' + esc(s.name) + ' · ' + esc(s.id) + '</option>'; }).join('') + '</select>', sup && sup.email ? esc(sup.email) : '') +
+      k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Date sent', k62Date('sent', V.sent)) + k62Row('Deadline', k62Date('deadline', V.deadline)) +
+      k62Row('Date of quotation', k62Date('quoted', V.quoted), 'The PhilHealth contribution months count back from this date.') +
+      k62Row('Quoted amount', '<input data-k="amount" value="' + esc(V.amount || '') + '" style="width:160px;text-align:right"> ' + (a ? (a > ABC ? '<span class="red">above the ABC</span>' : '<span class="ok">within the ABC</span>') : ''), 'ABC ₱' + peso(ABC)) +
+      k62Row('Signed RPV / quotation', '<label class="k62up"><input type="file" id="k62f" hidden><span id="k62fb">⇪ Choose or drop the signed RPV / quotation</span></label>') +
+      k62Row('Email', '<button type="button" class="btn" id="k62gm">Copy to Gmail</button>') + '</div>'; };
+  var w = k62Win(d, 'Request for Price Validation', 'Direct Acquisition · to the identified supplier', ['RPV no.', no || 'on save'], draw(),
+    '<span class="v90pmw"><button type="button" class="btn" id="k62pr">Print ▾</button></span><span style="flex:1"></span><button type="button" class="btn primary" id="k62sv">Save</button>');
+  var b = w.querySelector('.k62b'), rd = function () { b.innerHTML = draw(); };
+  loadSuppliers().then(rd).catch(function () {});
+  b.addEventListener('change', function (e) { var t = e.target; if (t.dataset.k) { V[t.dataset.k] = t.value; rd(); } if (t.id === 'k62f') k62Upload(d, t, $('k62fb')); });
+  w.addEventListener('click', function (e) { var t = e.target;
+    if (t.id === 'k62pr') { var h = k62RpvPaper(d, V, no); v90OpenPv('Request for Price Validation · PR ' + d.pr.PR_No, h, function () { printSlip(h); }); return; }
+    if (t.id === 'k62gm') { var s = (S.sup || []).filter(function (z) { return z.id === V.supplier; })[0] || {}; window.open('https://mail.google.com/mail/?view=cm&to=' + encodeURIComponent(s.email || '') + '&su=' + encodeURIComponent('Request for Price Validation · ' + d.pr.Particulars) + '&body=' + encodeURIComponent('Good day!\n\nPlease see the attached Request for Price Validation for ' + d.pr.Particulars + ' (PR ' + d.pr.PR_No + '). Kindly return your signed quotation on or before ' + k60Date(V.deadline) + ', with your PhilGEPS registration and proof of PhilHealth contribution for the latest three (3) months.\n\nThank you.'), '_blank'); return; }
+    if (t.id === 'k62sv') { if (JSON.stringify(V) === O) { notify('i', 'Nothing new to save', ''); return; } V.amount = String(Number(String(V.amount || '').replace(/[^0-9.]/g, '')) || ''); k62Save(d, 'price', V, t).then(function (r) { if (r) { kClose(); } }); } }, true);
+}
+
+function k62Docs(d) {
+  var x = k62M(d, 'eligibility'), V = Object.assign({}, x.values || {}), O = JSON.stringify(V), q = (k62M(d, 'price').values || {}).quoted, M3 = k62Months(q);
+  var lack = []; try { lack = JSON.parse(V.lack || '[]') || []; } catch (e) { lack = []; }
+  var DOCS = ['PhilGEPS registration'].concat(M3.length ? M3.map(function (m) { return 'Proof of PhilHealth contribution · ' + m; }) : ['Proof of PhilHealth contribution (3 months before the date of quotation)']);
+  var draw = function () { var open = lack.filter(function (z) { return !z.done; }).length;
+    return '<div class="k62g">' + k62Row('Required', '<table class="k62t">' + DOCS.map(function (n) { var L = lack.filter(function (z) { return z.doc === n; })[0]; return '<tr><td>' + esc(n) + '</td><td>' + (L ? (L.done ? '<span class="ok">complied ' + esc(fmtDate(L.done)) + '</span>' : '<span class="red">not yet complied</span>') : '<span class="ok">✓ in</span>') + '</td></tr>'; }).join('') + '</table>', q ? 'Months counted back from the date of quotation (' + esc(fmtDate(q)) + ').' : '<span class="red">Enter the date of quotation in the Request for Price Validation first.</span>') +
+      k62Row('Not yet complied', '<select id="k62lk" style="width:100%"><option value="">— add what is missing —</option>' + DOCS.filter(function (n) { return !lack.some(function (z) { return z.doc === n; }); }).map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select>' +
+        (lack.length ? '<table class="k62t">' + lack.map(function (z, i) { return '<tr><td>' + esc(z.doc) + '</td><td>complied <input type="date" data-lk="' + i + '" value="' + esc(z.done || '') + '" style="width:150px"></td><td><a href="#" data-lx="' + i + '">✕</a></td></tr>'; }).join('') + '</table>' : ''), 'Only what is missing. Leave empty if everything is in.') +
+      k62Row('Result', '<select data-k="eresult" style="width:260px"><option value="">— choose —</option>' + ['Complied · proceed to PO / JO', 'Not complied'].map(function (o) { return '<option' + (V.eresult === o ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>' + (open ? ' <span class="red">' + open + ' still missing</span>' : '')) +
+      k62Row('Date complied', k62Date('date', V.date)) + '</div>'; };
+  var w = k62Win(d, 'Documentary requirements', 'Direct Acquisition · from the identified supplier', null, draw(), '<span style="flex:1"></span><button type="button" class="btn primary" id="k62dv">Save</button>');
+  var b = w.querySelector('.k62b'), rd = function () { V.lack = lack.length ? JSON.stringify(lack) : ''; b.innerHTML = draw(); };
+  b.addEventListener('change', function (e) { var t = e.target; if (t.id === 'k62lk' && t.value) { lack.push({ doc: t.value, by: '', done: '' }); rd(); return; }
+    if (t.dataset.lk != null) { lack[+t.dataset.lk].done = t.value; rd(); return; } if (t.dataset.k) { V[t.dataset.k] = t.value; rd(); } });
+  b.addEventListener('click', function (e) { var t = e.target.closest('[data-lx]'); if (t) { e.preventDefault(); lack.splice(+t.dataset.lx, 1); rd(); } });
+  w.addEventListener('click', function (e) { if (e.target.id !== 'k62dv') return; rd();
+    if (/^Complied/.test(V.eresult || '') && lack.some(function (z) { return !z.done; })) { notify('w', 'Something is still missing', 'Enter the date complied for each missing document first.'); return; }
+    if (JSON.stringify(V) === O) { notify('i', 'Nothing new to save', ''); return; }
+    k62Save(d, 'eligibility', V, e.target).then(function (r) { if (r) kClose(); }); }, true);
+}
+kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view];
+  if (d && d.pr && kTpl(d.pr.Mode) === 'da' && (id === 'price' || id === 'eligibility')) return id === 'price' ? k62Rpv(d) : k62Docs(d);
+  return orig.apply(this, arguments); }; })(kOpenStep);
+kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.pr.Mode) === 'da' && x && (x.id === 'price' || x.id === 'eligibility')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
 
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
