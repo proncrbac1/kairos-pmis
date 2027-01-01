@@ -1141,7 +1141,7 @@ function full_(r) {
     cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelWhy_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
     memo: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cancelRow_(r.PR_No) ? memoNames_(r) : null,
     tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '', paper: paperOf157_(r.PR_No)[t.Id] || null }; }) : [],
-    tran: TRAN, r157: rules157_(r),
+    tran: TRAN, r157: rules157_(r), tv160: tv160_(r),
     rfqForm: rfqFormOf_(r.PR_No),
     canvass: canvassInfo_(r),
     spaf: spafOf_(r.PR_No),
@@ -1811,7 +1811,7 @@ function lastSerSeq_(series, key, fmt) {
   var c = rows_(TAB.counters).filter(function (r) { return r.Series === series && String(r.Year) === key; })[0];
   var last = c ? Number(c.Last_Seq) || 0 : 0;
   var used = rows_(TAB.docs).map(function (d) { return d.Doc_No; });
-  if (tab_(TAB.ms)) rows_(TAB.ms).forEach(function (d) { used.push(d.Doc_No, d.Doc_No2); });
+  if (tab_(TAB.ms)) rows_(TAB.ms).forEach(function (d) { used.push(d.Doc_No, d.Doc_No2); if (series === 'PHILGEPS' && (d.Step_Id === 'rfqs' || d.Step_Id === 'round1')) { var j = jsonOf_(d.Data); used.push(j.pgref, (j.rfqs || {}).pgref); } });   // v160: also the numbers typed before
   used.forEach(function (no) {                    // never go below what is already in use
     var m = fmt.re.exec(String(no || ''));
     if (m && m[1] === key) last = Math.max(last, Number(m[2]) || 0);
@@ -2057,8 +2057,8 @@ var FS = {
   DAREV: 'received|Date of receipt of quotation|date;amount|Quoted amount|money;phic|PhilHealth contribution|text?;phicdate|Date received (PhilHealth contribution)|date?;eresult|Result|select:Complied~Awaiting compliance;pending|Result must be Complied (now: Awaiting compliance)|text|eresult=Awaiting;asof|Date as of|date;notes|Notes|text?',
   DACON: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;supplier|Winning supplier|supplier;amount|Amount|money;vat|Tax|select:VAT~NON-VAT;cls|Classification|select:Goods~Services;sbac|Date signed by the SBAC Head|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date',
   BACP: 'prepared|Date prepared|date;out|Date endorsed to SBAC|date;back|Date returned to PU|date',
-  RFQD: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
-  RFQL: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;venues|Venues sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?',
+  RFQD: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
+  RFQL: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;venues|Venues sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?',
   DCREV: 'received|Date of receipt of quotation|date;amount|Quoted amount|money;lack|Not yet complied|text?;eresult|Result|select:Complied~Awaiting compliance;pending|Result must be Complied (now: Awaiting compliance)|text|eresult=Awaiting;asof|Date as of|date;notes|Notes|text?',
   LREV: 'quotes|Quotations received|text;supplier|Lowest calculated quotation|supplier;amount|Amount|money;absdate|Abstract date prepared|date;lack|Not yet complied|text?;eresult|Result|select:Complied~Awaiting compliance~Not complied · next lowest~Round 2;pending|Result must be Complied|text|eresult=[ANR];asof|Date as of|date;notes|Notes|text?',
   PQ2: 'prepared|Date prepared|date;out|Date endorsed to SBAC|date;back|Date returned to PU|date;presented|Presented to the BAC|date;presult|Result|select:Responsive~Non-responsive;pqnr|Result must be Responsive (Non-responsive goes back to RFQ, round 2)|text|presult=Non;pqer|Post-qualification report|text?',
@@ -2067,7 +2067,7 @@ var FS = {
   LEGAL2: 'prepared|Date prepared|date;draft|Draft contract|text?;out|Date endorsed to Legal Office|date;back|Date returned to PU|date;cleared|Clearance issued|date;remarks|Legal remarks|text?;clr|Legal clearance|text?',
   NTP2: 'control|NTP no.|auto;prepared|Date prepared|date;forwarded|Date out for signature|date;back|Date returned to PU|date;issued|Date issued|date;via|Sent by|text?;conformed|Date conformed|date',
   OVP2: 'out|Date out to OVP|date;back|Date returned approved|date',
-  RFQS: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;venues|Suppliers sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;pgneed|PhilGEPS posting needed|text?;pgref|PhilGEPS ref no.|text|pgneed=Yes;posted|Date posted on PhilGEPS|text|pgneed=Yes;closing|Closing date|text|pgneed=Yes;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?',
+  RFQS: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;venues|Suppliers sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;pgneed|PhilGEPS posting needed|text?;pgref|PhilGEPS posting control no.|text|pgneed=Yes;posted|Date posted on PhilGEPS|text|pgneed=Yes;closing|Closing date|text|pgneed=Yes;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?',
   PAY: 'paymode|Payment mode|select:Petty cash / reimbursement (end-user processes)~Regular disbursement (PU processes)',
   BURDA: 'supplier|Supplier, from the Supplier Directory|supplier;amount|Amount|money;bur|BUR / CAF no.|text;prepared|Date prepared|date;conformed|Date conformed by supplier|date;term|Contract term (for the reports)|term',
   VSTORE: 'date|Date checked in the PhilGEPS Virtual Store|date;items|Items in the PR|num;avail|Items available at PS-DBM|num;notavail|Not available (RTS to end-user)|calc',
@@ -2442,6 +2442,14 @@ function saveSupplier_(token, u, rec, quick) {
   });
 }
 
+/* v160: the PhilGEPS posting control no. (NCR-YYMM-001, starts again every month) is given here, never typed. A number already on a finished RFQ stays. */
+function pgNo160_(r, v, was, row) {
+  var have = String(was.pgref || '').trim(); if (Number(String(r.ABC || '').replace(/,/g, '')) < 200000) { if (v.pgneed === 'Yes') v.pgref = have; return; }
+  v.pgneed = 'Yes'; v.pgref = have; if (SERIES.PHILGEPS.re.test(have) || !v.prepared || (row && (row.Done === 'Yes' || fl157_(r.PR_No).rfqs))) return;
+  var old = v.round === '2' ? '' : (docsOf_(r.PR_No).PHILGEPS || {}).Doc_No || '';
+  v.pgref = old || takeSeries_('PHILGEPS', v.prepared.slice(2, 4) + v.prepared.slice(5, 7), SERIES.PHILGEPS);
+  log_('KAIROS', r.PR_No, 'PhilGEPS posting control no. given', v.pgref + (have ? ' · replaces the typed ' + have : ''));
+}
 /* Validates and stores one milestone. Used by saveMilestone and by step 1 of PS-DBM. */
 function putMilestone_(r, stepId, values, u, at) {
   var tpl = templateOf_(r.Mode), st = msListFor_(r).filter(function (x) { return x.id === stepId; })[0];
@@ -2467,7 +2475,7 @@ function putMilestone_(r, stepId, values, u, at) {
     if (f.type === 'quotes' && v) {                                    // v25: who quoted, each with the quotation date
       var ql; try { ql = JSON.parse(v); } catch (e) { throw new Error('The list of quotations could not be read.'); }
       if (!Array.isArray(ql)) throw new Error('The list of quotations could not be read.');
-      ql = ql.filter(function (q) { return q && q.id; }).map(function (q) { var d = String(q.date || '').trim(); if (d) okDate_(d, 'Quotation date of ' + (q.name || q.id)); var am = String(q.amount == null ? '' : q.amount).replace(/[^0-9.]/g, ''); if (am && !/^\d+(\.\d{1,2})?$/.test(am)) throw new Error('Quoted amount of ' + (q.name || q.id) + ' is not a valid amount.'); return { id: String(q.id), name: String(q.name || q.id).slice(0, 200), date: d, amount: am, doc: q.doc ? '1' : '', added: q.added ? '1' : '' }; });
+      ql = ql.filter(function (q) { return q && q.id; }).map(function (q) { var d = String(q.date || '').trim(); if (d) okDate_(d, 'Quotation date of ' + (q.name || q.id)); var am = String(q.amount == null ? '' : q.amount).replace(/[^0-9.]/g, ''); if (am && !/^\d+(\.\d{1,2})?$/.test(am)) throw new Error('Quoted amount of ' + (q.name || q.id) + ' is not a valid amount.'); var o160 = { id: String(q.id), name: String(q.name || q.id).slice(0, 200), date: d, amount: am, doc: q.doc ? '1' : '', added: q.added ? '1' : '' }, pr = Array.isArray(q.prices) ? q.prices.slice(0, 300).map(function (x) { x = String(x == null ? '' : x).replace(/[₱,\s]/g, ''); if (x && !/^\d+(\.\d{1,2})?$/.test(x)) throw new Error('A unit cost of ' + o160.name + ' is not a valid amount.'); return Number(x) ? x : ''; }) : []; if (pr.some(String)) o160.prices = pr; return o160; });
       v = JSON.stringify(ql); if (values.count === undefined || values.count === '') values.count = String(ql.length);
     }
     if (f.type === 'money' && v) { v = v.replace(/[₱,\s]/g, ''); if (!/^\d+(\.\d{1,2})?$/.test(v)) throw new Error(f.label + ' is not a valid amount.'); }
@@ -2483,6 +2491,7 @@ function putMilestone_(r, stepId, values, u, at) {
     }
     clean[f.key] = v;
   });
+  if (stepId === 'rfqs') pgNo160_(r, clean, prevD, rowsP.rfqs);
   if (stepId === 'abstract' && values.lots !== undefined && values.lots !== '') {   // v33: winner and amount per lot (multi-lot RFQ)
     var rfl = rfqFormOf_(r.PR_No), LT = rfl && rfl.lots ? rfl.lots : null, ll;
     if (LT) {
@@ -2536,6 +2545,7 @@ function putMilestone_(r, stepId, values, u, at) {
       if (st.series === 'POJO' && dateFor && !ser) throw new Error('Choose PO or JO first, so KAIROS knows which number to assign.');
       if (ser && dateFor) docNo = takeSeries_(ser, keyFor_(ser, dateFor), SERIES[ser]);
     }
+    if (stepId === 'rfqs') docNo2 = SERIES.PHILGEPS.re.test(clean.pgref || '') ? clean.pgref : '';   // v160: counted and listed with the other numbers
     if (row && row.Doc_No && st.series === 'SNOD' && clean.form && (/^SNOSS/.test(clean.form) !== /^SNOSS-/.test(row.Doc_No)))
       throw new Error(row.Doc_No + ' is already assigned, so SNOD / SNOSS can no longer be changed.');
     if (row && row.Doc_No && st.series === 'POJO' && clean.kind && ((/^JO/.test(clean.kind)) !== / NCR-P$/.test(row.Doc_No)))
@@ -2646,7 +2656,7 @@ function txRows_(regRows, msRows) {
   ms2.forEach(function (m) {
     if (!m.Doc_No) return;
     var r = reg[m.PR_No] || {}, d = jsonOf_(m.Data), a = award[m.PR_No] || {};
-    var type = /^PNA-/.test(m.Doc_No) ? 'NOA' : /^NCR-P-/.test(m.Doc_No) ? 'PO' : / NCR-P$/.test(m.Doc_No) ? 'JO' : /^NTP-/.test(m.Doc_No) ? 'NTP' : /^SNOD-/.test(m.Doc_No) ? 'SNOD' : /^SNOSS-/.test(m.Doc_No) ? 'SNOSS' : /^NCR-APR-/.test(m.Doc_No) ? 'APR' : 'Other';
+    var type = /^PNA-/.test(m.Doc_No) ? 'NOA' : /^NCR-P-/.test(m.Doc_No) ? 'PO' : / NCR-P$/.test(m.Doc_No) ? 'JO' : /^NTP-/.test(m.Doc_No) ? 'NTP' : /^SNOD-/.test(m.Doc_No) ? 'SNOD' : /^SNOSS-/.test(m.Doc_No) ? 'SNOSS' : /^NCR-APR-/.test(m.Doc_No) ? 'APR' : /^RFQ-/.test(m.Doc_No) ? 'RFQ' : SERIES.PHILGEPS.re.test(m.Doc_No) ? 'PhilGEPS' : 'Other';
     out.push({ no: m.Doc_No, type: type, date: d.prepared || d.issued || d.date || String(m.Started_At).slice(0, 10), pr: m.PR_No, endUser: r.End_User || '', processor: r.Processor || '',
                supplier: a.supplier || '', amount: Number(type === 'APR' ? d.amount : (a.amount || 0)) || 0, detail: m.Done === 'Yes' ? 'Done' : 'Open' });
   });
@@ -3359,7 +3369,7 @@ function canvassFail(token, prNo, o) {
       if (rows.rfqs) arch.rfqs = Object.assign(jsonOf_(rows.rfqs.Data), { _no: rows.rfqs.Doc_No || '' });
       addRow_(TAB.ms, { PR_No: prNo, Step_Id: 'round1', Step: 'Canvass Round 1 (failed)', Doc_No: '', Data: JSON.stringify(arch), Done: 'Yes', Started_At: at, Done_At: at });
       CANVASS_IDS_.forEach(function (k) { if (rows[k]) putRow_(TAB.ms, rows[k]._row, { Data: '', Done: 'No', Done_At: '' }); });
-      if (rows.rfqs) { var q1 = jsonOf_(rows.rfqs.Data); putRow_(TAB.ms, rows.rfqs._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: q1.items || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfqs.Doc_No || '', prevSent: q1.sent || '' }) }); }
+      if (rows.rfqs) { var q1 = jsonOf_(rows.rfqs.Data); putRow_(TAB.ms, rows.rfqs._row, { Doc_No: '', Doc_No2: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: q1.items || '', delivery: q1.delivery || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfqs.Doc_No || '', prevSent: q1.sent || '' }) }); }
       putRow_(TAB.reg, r._row, { Updated_By: u.name, Updated_At: at });
       log_(u.name, prNo, 'Canvass failed · Round 2', reason + (remarks ? ' · ' + remarks : ''));
       refreshNext_(findPR_(prNo), at);
@@ -4416,7 +4426,7 @@ function spafClearAward_(r, u, at) { clear157_(r.PR_No, at); ['award', 'contract
 spafRound2_ = (function (orig) { return function (r, reason, u, at) {
   var q = msRows_(r.PR_No).rfqs, v = q ? jsonOf_(q.Data) : null; orig(r, reason, u, at);
   if (q) { var r1 = msRows_(r.PR_No).round1, a = jsonOf_(r1.Data); a.rfqs = Object.assign({}, v, { _no: q.Doc_No || '' }); a.remarks = reason; putRow_(TAB.ms, r1._row, { Data: JSON.stringify(a) });
-    putRow_(TAB.ms, q._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: v.items || '', venues: v.venues || '', via: v.via || '', round: '2', prevNo: q.Doc_No || '', prevSent: v.sent || '' }) }); }
+    putRow_(TAB.ms, q._row, { Doc_No: '', Doc_No2: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: v.items || '', delivery: v.delivery || '', venues: v.venues || '', via: v.via || '', round: '2', prevNo: q.Doc_No || '', prevSent: v.sent || '' }) }); }
   spafClearAward_(r, u, at); }; })(spafRound2_);
 /* DA: the failed supplier's price validation and evaluation are kept in a row "rpv1", "rpv2"…; the step opens again for another supplier */
 function spafRpv_(r, c, u, at) {
@@ -4430,6 +4440,16 @@ function spafRpv_(r, c, u, at) {
 function rpvOld_(prNo) { var rows = msRows_(prNo), L = [], n = 1; while (rows['rpv' + n]) { var d = jsonOf_(rows['rpv' + n].Data); L.push({ no: d.no || '', name: d.supplierName || '' }); n++; } return L; }
 function spafNo_(kind, d) { var k = kind === 'ft' ? 'FT' : 'SPAF'; return takeSeries_(k, String(d || today_()).slice(2, 4), SERIES[k]); }
 function spafFresh_(L, o) { return Object.assign({ v2: true, v3: true, type: L.type || '', evalBy: '', ck: (L.ck || []).map(function (x) { return { v: x && x.v === 'na' ? 'na' : '' }; }), requested: '', received: '', result: '', remarks: '' }, o); }
+/* v160: an optional milestone of SVP and Direct Acquisition, always on the list. null = started, or not part of this PR · s: ok / wait / late, t = the reason */
+function tv160_(r) {
+  var t = templateOf_(r.Mode), da = t === 'da', rows = msRows_(r.PR_No); if ((t !== 'svp' && !da) || rows.spaf || rows.cancel || [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) < 0) return null;
+  var L = msState_(r); if (!ms157_(L, 'spaf')) return null; var late = function (x) { return { s: 'late', t: x }; }, b = ms157_(L, da ? 'eligibility' : 'abstract'), k = da ? 'contract' : 'award', x = ms157_(L, k), n = da ? 'PO / JO' : 'NOA and PO / JO';
+  if (r.Status === ST.DONE) return late('This PR is Completed.'); if (r.Processed_At) return late('The supplier already signed the conforme.');
+  var z = trOf_(r.PR_No).filter(function (q) { return q.Step_Id === k; }).pop(), re = z && (z.Back_Kind === 'reopened' || (z.Back_Kind === 'correction' && z.Picked_At));
+  if (z ? !re : x && x.done && !is157_(x, 're')) return late('The ' + n + ' already went to OVP. If a verification is needed now, wait for the papers to come back, then press Go back on ' + n + ' and choose "The paper itself".');
+  if (b && !b.done && !is157_(b, 'later')) return { s: 'wait', t: 'Opens after ' + b.name + '.' };
+  return { s: 'ok', t: '' };
+}
 function saveSpaf(token, prNo, rec, note) {
   return withLock_(function () {
     var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.');
@@ -4437,6 +4457,7 @@ function saveSpaf(token, prNo, rec, note) {
     if (r.Status !== ST.PROC && r.Status !== ST.DONE) throw new Error('The technical verification is for a PR in process (status: ' + r.Status + ').');
     spafHold157_(r); rec = rec || {}; var inc = Array.isArray(rec.cycles) ? rec.cycles : [], m = msRows_(prNo).spaf, old = m ? jsonOf_(m.Data) : {}, oldC = old.cycles || [];
     if (!m && tpl !== 'svp' && !da) throw new Error('The technical verification is for SVP and Direct Acquisition.');
+    var w160 = m ? null : tv160_(r); if (w160 && w160.s !== 'ok') throw new Error('The technical verification can’t be started now. ' + w160.t);
     if (!inc.length) throw new Error('Enter the sample details first.');
     if (old.closed) throw new Error('This technical verification is already finished (' + (old.outcome || 'closed') + ').');
     if (inc.length < oldC.length) throw new Error('Earlier cycles cannot be removed.');
@@ -4600,7 +4621,7 @@ var LATER157_ = { svp: ['eligibility', 'issue', 'awardPosting'], da: ['eligibili
 /* these papers are not routed while the earlier step is still Do later */
 var HOLD157_ = { svp: { award: ['eligibility'] }, da: { contract: ['eligibility'] }, dc: { noa: ['twg'], contract: ['recommend'] }, lov: { noa: ['twg'], contract: ['recommend', 'legal'] }, dbm: {} };
 /* what the paper of a step prints: locked when only the record is corrected */
-var PRINT157_ = { rfqs: ['prepared', 'from', 'to', 'items'], rfqd: ['prepared', 'from', 'to', 'items', 'supplier'], rfql: ['prepared', 'from', 'to', 'items'], price: ['prepared', 'from', 'to', 'items', 'supplier'],
+var PRINT157_ = { rfqs: ['prepared', 'from', 'to', 'items', 'delivery'], rfqd: ['prepared', 'from', 'to', 'items', 'delivery', 'supplier'], rfql: ['prepared', 'from', 'to', 'items', 'delivery'], price: ['prepared', 'from', 'to', 'items', 'supplier'],
   abstract: ['date', 'supplier', 'amount', 'reason', 'lots'], lrev: ['supplier', 'amount', 'absdate', 'quotes'],
   award: ['supplier', 'amount', 'kind', 'prepared', 'poPrepared', 'vat', 'cls', 'sal', 'items', 'addressee', 'position', 'place', 'payterm', 'term'], contract: ['kind', 'prepared', 'supplier', 'amount', 'vat', 'cls'],
   bacp: ['prepared'], twg: ['prepared'], noa: ['prepared'], recommend: ['prepared'], legal: ['prepared'], ntp: ['prepared'], apr: ['amount', 'prepared'], aprapp: [], realign: [],
@@ -4626,7 +4647,7 @@ function val157_(f, v) { var s = String(v[f.key] == null ? '' : v[f.key]).trim()
 /* same content, whatever the spacing or the way the window wrote the list */
 function norm157_(f, v) { var s = String(v == null ? '' : v).trim(); if (!s) return '';
   if (f.type === 'money') return String(Number(s.replace(/[₱,\s]/g, '')));
-  if (/^[\[{]/.test(s)) { var j; try { j = JSON.parse(s); } catch (e) { return s; } if (f.type === 'quotes' && Array.isArray(j)) j = j.filter(function (q) { return q && q.id; }).map(function (q) { return [String(q.id), q.date || '', String(q.amount == null ? '' : q.amount).replace(/[^0-9.]/g, ''), q.doc ? 1 : 0]; }); return Array.isArray(j) && !j.length ? '' : JSON.stringify(j); }
+  if (/^[\[{]/.test(s)) { var j; try { j = JSON.parse(s); } catch (e) { return s; } if (f.type === 'quotes' && Array.isArray(j)) j = j.filter(function (q) { return q && q.id; }).map(function (q) { return [String(q.id), q.date || '', String(q.amount == null ? '' : q.amount).replace(/[^0-9.]/g, ''), q.doc ? 1 : 0].concat(Array.isArray(q.prices) && q.prices.some(String) ? [q.prices.map(function (z) { return Number(z) || 0; }).join('|')] : []); }); return Array.isArray(j) && !j.length ? '' : JSON.stringify(j); }
   return s; }
 function keys157_(id) { var r = []; (TRAN[id] || []).forEach(function (T) { [T.out, T.back].forEach(function (k) { if (k && k !== 'back_') r.push(k); }); }); return r; }   // only the routing fills these
 function flds157_(x) { var rk = keys157_(x.id); return x.fields.filter(function (f) { return f.type !== 'auto' && f.type !== 'calc' && rk.indexOf(f.key) < 0; }).concat(x.id === 'abstract' ? [{ key: 'lots', label: 'Winners per lot', type: 'text' }] : []); }
@@ -4825,7 +4846,7 @@ function lovRound2(token, prNo, reason) {
     var q1 = jsonOf_(rows.rfql.Data), arch = { reason: String(reason || 'Round 2').slice(0, 300), at: at, by: u.name, rfql: Object.assign({}, q1, { _no: rows.rfql.Doc_No || '' }), lrev: rows.lrev ? jsonOf_(rows.lrev.Data) : {} };
     addRow_(TAB.ms, { PR_No: prNo, Step_Id: 'round1', Step: 'Canvass Round 1 (failed)', Doc_No: '', Data: JSON.stringify(arch), Done: 'Yes', Started_At: at, Done_At: at });
     if (rows.lrev) putRow_(TAB.ms, rows.lrev._row, { Data: '', Done: 'No', Done_At: '' });
-    putRow_(TAB.ms, rows.rfql._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: q1.items || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfql.Doc_No || '', prevSent: q1.sent || '' }) });
+    putRow_(TAB.ms, rows.rfql._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ delivery: q1.delivery || '', items: q1.items || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfql.Doc_No || '', prevSent: q1.sent || '' }) });
     putRow_(TAB.reg, r._row, { Updated_By: u.name, Updated_At: at });
     log_(u.name, prNo, 'Canvass failed · Round 2', arch.reason);
     refreshNext_(findPR_(prNo), at);
@@ -8867,7 +8888,7 @@ function rfqDoc(d, f) {
   var rowA = items.map(function (x, i) { var pr = Number(String(x.price || '').replace(/,/g, '')) || 0, d1 = esc(x.desc).split(','), head = d1.shift();
     return '<tr><td class="c">' + (i + 1) + '</td><td class="c">' + esc(x.qty) + ' ' + esc(x.unit || '') + '</td><td class="n">' + (pr ? peso(pr) : '') + '</td><td class="n">' + (pr ? peso(pr * Number(x.qty)) : '') + '</td><td class="ds"><b>' + head + '</b>' + (d1.length ? ',' + d1.join(',') : '') + (i === items.length - 1 ? '<div class="c" style="margin-top:8px">(See attached duly Approved Technical Specifications)</div>' : '') + '</td><td></td><td></td><td></td></tr>'; });
   var rows = rfqGroup(items, f, rowA);
-  var page1 = '<h1 class="rq-h">REQUEST FOR QUOTATION</h1><table class="rq-meta"><tr><td>Date:</td><td>' + esc(rfqDate(rq.Date1)) + '</td></tr><tr><td>RFQ No.</td><td>' + esc(rq.Doc_No || '') + '</td></tr></table>' +
+  var page1 = '<h1 class="rq-h">REQUEST FOR QUOTATION</h1><table class="rq-meta"><tr><td>Date:</td><td>' + esc(rfqDate(rq.Date1)) + '</td></tr><tr><td>RFQ No.</td><td>' + esc(rq.Doc_No || '') + '</td></tr>' + (f.pgneed ? '<tr><td>PhilGEPS Posting Control No.</td><td>' + esc(f.pgno) + '</td></tr>' : '') + '</table>' +
     '<p>The <b>Philippine Health Insurance Corporation (PhilHealth)</b> through its Secretariat for the Bids and Awards Committee \u2013 Procurement Unit, intends to procure:</p>' +
     '<p class="rq-title">' + esc(String(f.title || p.Particulars || '').toUpperCase()) + '</p>' +
     '<table class="rq-kv"><tr><td>Approved Budget</td><td><b>: PhP ' + peso(abc) + '</b></td></tr><tr><td>Purchase Request No/s</td><td><b>: ' + esc(p.PR_No) + '</b></td></tr><tr><td>Mode of Procurement</td><td>: ' + esc(mode[0]) + '</td></tr><tr><td>Period of submission</td><td><b>: ' + esc(rfqPeriod(rq.Date2, rq.Date3)) + (f.time && typeof rbTime === 'function' ? ', until ' + rbTime(f.time) : '') + '</b></td></tr><tr><td>Delivery Period</td><td>: ' + esc(f.delivery || '') + '</td></tr>' + (f.place ? '<tr><td>Place of Delivery</td><td>: ' + esc(f.place) + '</td></tr>' : '') + (f.lots && f.lots.length > 1 ? '<tr><td>Lots</td><td>: ' + f.lots.length + ' lots (quotations may be per lot)</td></tr>' : '') + '</table>' +
@@ -8883,7 +8904,7 @@ function rfqDoc(d, f) {
     '<p>After having carefully read and accepted the Terms and Conditions of this RFQ specified in Annex B, hereunder is our quotation/s for the item as follows:</p>' +
     '<table class="rq-at"><thead><tr><th rowspan="2">Item No.</th><th rowspan="2">QTY</th><th rowspan="2">Unit Price</th><th rowspan="2">Total Price</th><th rowspan="2" style="width:34%">ITEM Description and Technical Specifications</th><th rowspan="2">STATEMENT OF COMPLIANCE<br><span style="font-weight:400">(\u201cComply\u201d or \u201cNot Comply\u201d)</span></th><th colspan="2">Supplier\u2019s Offer<br><i style="font-weight:400">Do not fill this out if you did not comply with the Tech Specs.</i></th></tr><tr><th>Unit Price</th><th>Total Price</th></tr></thead><tbody>' + rows +
     '<tr><td></td><td class="c"><b>' + (items.length > 1 ? 'TOTAL' : '') + '</b></td><td></td><td class="n"><b>' + peso(tot) + '</b></td><td></td><td></td><td></td><td></td></tr></tbody></table>' +
-    '<table class="rq-at" style="margin-top:14px"><tr><th style="text-align:left">COMPLIANCE TO THE DELIVERY PERIOD UPON RECEIPT OF THE P.O. / J.O.</th><th>Statement of Compliance<br><span style="font-weight:400">(\u201cComply\u201d or \u201cNot Comply\u201d)</span></th></tr><tr><td style="height:36px">As scheduled upon receipt of Purchase Order / Job Order Contract</td><td></td></tr></table>' +
+    '<table class="rq-at" style="margin-top:14px"><tr><th style="text-align:left">COMPLIANCE TO THE DELIVERY PERIOD UPON RECEIPT OF THE P.O. / J.O.</th><th>Statement of Compliance<br><span style="font-weight:400">(\u201cComply\u201d or \u201cNot Comply\u201d)</span></th></tr><tr><td style="height:36px">' + esc(f.delivery || 'As scheduled') + (/upon receipt/i.test(f.delivery || '') ? '' : ' upon receipt of Purchase Order / Job Order Contract') + '</td><td></td></tr></table>' +
     '<p class="c" style="margin-top:14px">I hereby certify to comply and deliver all the above requirements.</p>' + sig;
   var annexB = '<div class="rq-br"></div><p class="c" style="margin-top:18px"><b>\u201cANNEX B\u201d</b></p><div class="rq-box"><div class="c"><b>TERMS AND CONDITIONS:</b></div><ol class="rq-ol">' + RFQ_TERMS.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ol></div>' +
     '<p style="margin-top:16px">I hereby declare that I understand and acknowledge the terms and conditions listed.</p>' + sig;
@@ -15985,7 +16006,7 @@ function v90SlipForm(no) {
 
 /* ============ v90b install 2: canvass proper · one window, 3 tabs (Quotations · Evaluation · SPAF / food tasting), stays open ============ */
 function v90Canvass(d, tab) {
-  var TAB = Number(tab) || 0;
+  var TAB = Number(tab) || 0; if (k64Tpl(d) === 'svp') k65Canvass(d);   // v160: also after a save, or the suppliers sent the RFQ look like they quoted on their own
   var p = d.pr, M = {}; (d.ms || []).forEach(function (x) { M[x.id] = x; });
   var steps = ['quotes', 'abstract', 'eligibility'].map(function (id) { return M[id]; }).filter(function (x) { return x && x.applicable; });
   var V = {}, O = {}; steps.forEach(function (x) { V[x.id] = Object.assign({}, x.values || {}); O[x.id] = JSON.stringify(V[x.id]); });
@@ -15994,7 +16015,7 @@ function v90Canvass(d, tab) {
   var notes = []; try { notes = JSON.parse((V.quotes || {}).notes || '[]') || []; } catch (e) { notes = []; }
   var rs = (d.rfqSup || []).map(function (s) { return { id: s.id, name: s.name, sent: 1 }; });
   got.forEach(function (g) { if (!rs.some(function (s) { return s.id === g.id; })) rs.push({ id: g.id, name: g.name, sent: 0 }); });
-  var Q = rs.map(function (s) { var g = got.filter(function (z) { return z.id === s.id; })[0]; return { id: s.id, name: s.name, sent: s.sent, on: !!g, date: g ? g.date || '' : '', amount: g ? g.amount || '' : '', doc: g ? !!g.doc : false }; });
+  var Q = rs.map(function (s) { var g = got.filter(function (z) { return z.id === s.id; })[0]; return { id: s.id, name: s.name, sent: s.sent, on: !!g, date: g ? g.date || '' : '', amount: g ? g.amount || '' : '', doc: g ? !!g.doc : false, prices: g && Array.isArray(g.prices) ? g.prices.slice() : null }; }), IT = it160(d), AN = aocName160(d);
   if (V.eligibility && /^Responsive/.test(V.eligibility.eresult || '')) { V.eligibility.eresult = 'Complied · the winner'; O.eligibility = JSON.stringify(V.eligibility); } else if (V.eligibility && /^Not responsive/.test(V.eligibility.eresult || '')) { V.eligibility.eresult = 'Not complied · evaluate the next lowest'; O.eligibility = JSON.stringify(V.eligibility); }
   var auto = !(V.abstract && V.abstract.supplier), rq = (d.docs || {}).RFQ || {}, addOpen = false, newOpen = false, NS = { name: '', addr: '', tel: '', email: '' }, q8 = '', noteTxt = '';
   if (!auto && !Q.some(function (q) { return q.id === V.abstract.supplier; })) auto = true;   // v90b: a winner no longer in the list goes back to auto
@@ -16004,7 +16025,7 @@ function v90Canvass(d, tab) {
   var lowest = function () { return considered().slice().sort(function (a, b) { return num(a.amount) - num(b.amount); })[0]; };
   var ranked = function () { var on = bids().slice().sort(function (a, b) { return num(a.amount) - num(b.amount); }); return on.concat(Q.filter(function (q) { return on.indexOf(q) < 0; })); };
   function sync() {
-    if (V.quotes) { var out = Q.filter(function (q) { return q.on; }).map(function (q) { return { id: q.id, name: q.name, date: q.date || V.quotes.date || '', amount: q.amount ? String(num(q.amount)) : '', doc: q.doc ? '1' : '', added: q.sent ? '' : '1' }; });
+    if (V.quotes) { var out = Q.filter(function (q) { return q.on; }).map(function (q) { return { id: q.id, name: q.name, date: q.date || V.quotes.date || '', amount: q.amount ? String(num(q.amount)) : '', doc: q.doc ? '1' : '', added: q.sent ? '' : '1' }; }); out.forEach(function (o) { var q = Q.filter(function (z) { return z.id === o.id; })[0]; if (q.prices && q.prices.some(function (x) { return num(x); })) o.prices = q.prices; });
       V.quotes.got = JSON.stringify(out); V.quotes.count = String(out.length); V.quotes.notes = notes.length ? JSON.stringify(notes) : ''; }
     if (V.abstract) { var lo = lowest(); if (auto) V.abstract.supplier = lo ? lo.id : '';
       var w = Q.filter(function (q) { return q.id === V.abstract.supplier; })[0]; if (w && num(w.amount)) V.abstract.amount = String(num(w.amount));
@@ -16019,10 +16040,7 @@ function v90Canvass(d, tab) {
     var h = '';
     if (TAB === 0) {
       h += '<div class="v90csec"><span>Quotations received' + (k56Round(d) === 2 ? ' · Round 2' : '') + (rq.Doc_No ? ' · ' + esc(rq.Doc_No) : '') + '</span><span>' + B.length + ' received</span></div>' +
-        '<table class="v8t"><colgroup><col style="width:84px"><col><col style="width:130px"><col style="width:70px"><col style="width:28px"></colgroup><thead><tr><th class="c"><label class="v90hl"><input type="checkbox" data-qall="on"' + (Q.length && Q.every(function (q) { return q.on; }) ? ' checked' : '') + ' title="Select all">Quoted</label></th><th>Supplier</th><th class="r">Bid amount (₱)</th><th class="c"><label class="v90hl"><input type="checkbox" data-qall="doc"' + (B.length && Q.filter(function (q) { return q.on; }).every(function (q) { return q.doc; }) ? ' checked' : '') + ' title="Select all">Docs</label></th><th></th></tr></thead><tbody>' +
-        Q.map(function (q, i) { var a2 = num(q.amount), lw = lo && lo.id === q.id, ov = q.on && a2 > ABC, s0 = sup(q.id);
-          return '<tr class="' + (q.on ? '' : 'off') + '"><td class="c"><input type="checkbox" data-qc="' + i + '"' + (q.on ? ' checked' : '') + '></td><td>' + esc(q.name) + (lw ? ' <span class="v8tg g">lowest</span>' : '') + '<small class="v90cs">' + esc(q.id) + (s0.cat ? ' · ' + esc(s0.cat) : '') + (!q.sent ? ' · not sent the RFQ (quoted on their own)' : '') + '</small></td>' +
-            '<td>' + (q.on ? '<input class="v8in r' + (ov ? ' bad' : '') + '" data-qa="' + i + '" value="' + esc(a2 ? v5pe(a2) : '') + '" placeholder="0.00">' : '<span class="v90cap">No quotation</span>') + '</td><td class="c">' + (q.on ? '<input type="checkbox" data-qd2="' + i + '"' + (q.doc ? ' checked' : '') + '>' : '') + '</td><td class="c">' + (!q.sent ? '<a href="#" data-rm="' + i + '" class="v8x">✕</a>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' +
+        quotes160(IT, Q, ranked, B, ABC, lo, sup) +
         '<div class="v8add"><input id="v8q" class="v8in" placeholder="＋ Supplier who quoted (search the Supplier Directory)" value="' + esc(q8) + '" autocomplete="off"><button type="button" class="btn" id="v8new">＋ New supplier</button></div><div id="v8sug"></div>' +
         (newOpen ? '<div class="v8card"><b>New supplier · adds to the Supplier Directory</b><div class="v5g" style="margin-top:6px">' + row('Company name', !!NS.name, '<input class="v8in w" data-ns="name" value="' + esc(NS.name) + '">') + '<div></div><div id="v8dup"></div>' + row('Address', !!NS.addr, '<input class="v8in w" data-ns="addr" value="' + esc(NS.addr) + '">') + row('Contact no.', !!NS.tel, '<input class="v8in w" data-ns="tel" value="' + esc(NS.tel) + '">') + row('Email', !!NS.email, '<input class="v8in w" data-ns="email" value="' + esc(NS.email) + '">') + '</div>' +
           '<div style="text-align:right;margin-top:6px"><button type="button" class="btn" id="v8ncancel">Cancel</button> <button type="button" class="btn primary" id="v8nsave">Add supplier</button></div><div class="v90cap">Saved as “For validation”; the admin validates it later.</div></div>' : '') +
@@ -16038,7 +16056,7 @@ function v90Canvass(d, tab) {
       h += '<div class="v90csec"><span>Potential winner · ' + esc(A.reason || 'lowest calculated quotation') + '</span><span>' + (A.supplier ? 'Abstract no. on print' : '') + '</span></div><div class="v5g">' +
         row('Supplier', !!A.supplier, w ? '<div class="vv">' + esc(w.name) + ' · ₱' + v5pe(num(w.amount)) + ' <span class="v90cap">· ' + esc(w.id) + '</span></div>' : '<span class="r">No quotation within the ABC yet (tab 1).</span>') +
         row('Change the winner', true, '<select class="v8in w" id="cvWin"><option value="">' + (lo ? 'Lowest within the ABC (auto)' : '— none within the ABC —') + '</option>' + B.map(function (q) { return '<option value="' + esc(q.id) + '"' + (A.supplier === q.id && !auto ? ' selected' : '') + '>' + esc(q.name) + ' · ₱' + v5pe(num(q.amount)) + '</option>'; }).join('') + '</select>', 'Use when the lowest is not responsive: pick the next lowest (SCQ).') + '</div>' +
-        '<div class="v90csec"><span>Abstract of quotation</span></div><div class="v5g">' + (V.abstract ? row('Date prepared', !!A.date, '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + dbox('abstract', 'date', A.date) + '<button type="button" class="btn" id="v90aoc">Print ▾ · preview, print, PDF</button></div>', 'Can be signed now, even with documents to follow.') : '') + '</div>';
+        '<div class="v90csec"><span>' + AN + '</span></div><div class="v5g">' + (V.abstract ? row('Date prepared', !!A.date, '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">' + dbox('abstract', 'date', A.date) + '<button type="button" class="btn" id="v90aoc">Print ▾ · preview, print, PDF</button></div>', 'Can be signed now, even with documents to follow.') : '') + '</div>';
     } else {
       var w = Q.filter(function (q) { return q.id === A.supplier; })[0], lack = []; try { lack = JSON.parse(E.lack || '[]') || []; } catch (e) { lack = []; }
       var DOCS = ['Notarized Omnibus Sworn Statement', 'Latest Mayor\u2019s / Business Permit', 'PhilGEPS Registration Number', 'Updated Tax Clearance', 'Proof of PhilHealth contribution (latest 3 months)', 'Proof of updated PhilHealth contribution'];
@@ -16056,7 +16074,7 @@ function v90Canvass(d, tab) {
   win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48aic"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/><path d="M17 17l2 2 3-4"/></svg></div><div class="v48att"><h2>Receipt and evaluation</h2><p>' + esc(kStepNo(d, steps[0])) + ' · with ' + esc(p.Processor) + '</p></div><div class="v48anx"><span>PR no.</span><b>' + esc(p.PR_No) + '</b></div><button type="button" data-kx aria-label="Close">×</button></div>';
   var bx = w.querySelector('.kwb'); bx.innerHTML = '<div class="v5l" id="v8l" style="flex:1;max-width:none"></div>';
   var paper = function () { sync(); var R = ranked().map(function (q) { var s = sup(q.id); return Object.assign({}, q, { addr: s.addr || '', tel: [s.tel, s.mob].filter(String).join(' / ') }); });
-    return v8Paper(p, R, bids().length, ABC, (V.abstract || {}).date || todayISO(), d.rfqForm); };
+    return aoc160(d, R, bids().length, ABC, (V.abstract || {}).date || todayISO()); };
   var paint = function () { var l = $('v8l'), y = l.scrollTop; l.innerHTML = left(); l.scrollTop = y; var pv = $('v8pv'); if (pv) { pv.innerHTML = paper(); pv.style.setProperty('--v8z', Math.max(.35, Math.min(1, (pv.clientWidth - 24) / 1060)).toFixed(3)); }
     var A = V.abstract || {}, all = !!(V.quotes && V.quotes.date && bids().length) && (!V.abstract || (A.date && A.supplier && A.amount && A.reason)) && (!V.eligibility || V.eligibility.date);
     $('cvMsg').textContent = all ? 'All done. Saving moves the PR to NOA and PO / JO.' : ''; $('v90cb').hidden = TAB === 0; $('v90cn').hidden = TAB === 2; sug(); dup(); w._c157 = { d: d, id: ['quotes', 'abstract', 'eligibility'][TAB], view: 'assess', cv: 1 }; dress157(w); };
@@ -16074,6 +16092,7 @@ function v90Canvass(d, tab) {
     if (t === w || t.closest('[data-kx]') || t.id === 'kcCancel') { e.stopPropagation(); close(); return; }
     var td = t.closest('[data-today]'); if (td) { var i = $(td.dataset.today); if (i) { i.value = todayISO(); i.dispatchEvent(new Event('change', { bubbles: true })); } return; }
     if ((b = t.closest('[data-pick]'))) { e.preventDefault(); addQ(sup(b.dataset.pick)); return; }
+    if ((b = t.closest('[data-qp]'))) { e.preventDefault(); var q6 = Q[+b.dataset.qp], ro6 = lock157(d, M.quotes); prices160(d, IT, q6, ABC, ro6, function (P, tot) { q6.prices = P; q6.amount = tot ? String(tot) : ''; paint(); }); return; }
     if ((b = t.closest('[data-rm]'))) { e.preventDefault(); Q.splice(+b.dataset.rm, 1); paint(); return; }
     if ((b = t.closest('[data-lkrm]'))) { e.preventDefault(); var L3 = []; try { L3 = JSON.parse(V.eligibility.lack || '[]'); } catch (e5) {} L3.splice(+b.dataset.lkrm, 1); V.eligibility.lack = JSON.stringify(L3); paint(); return; }
     if (t.id === 'v8new') { newOpen = true; NS.name = q8; paint(); return; }
@@ -16086,12 +16105,12 @@ function v90Canvass(d, tab) {
     if ((b = t.closest('[data-ctab]'))) { TAB = +b.dataset.ctab; paint(); return; }
     if (t.id === 'v90cb') { TAB = Math.max(0, TAB - 1); paint(); return; }
     if (t.id === 'v90cn') { TAB = Math.min(2, TAB + 1); paint(); return; }
-    if (t.id === 'v90aoc') { v90OpenPv('Abstract of canvass · PR ' + p.PR_No, '<div class="v8print">' + paper() + '</div>', function () { printSlip('<div class="v8print">' + paper() + '</div>'); }); return; }
+    if (t.id === 'v90aoc') { v90OpenPv(AN + ' · PR ' + p.PR_No, '<div class="v8print">' + paper() + '</div>', function () { printSlip('<div class="v8print">' + paper() + '</div>'); }); return; }
     if (t.id === 'v90fail') { k56Fail(d); return; }
     if (t.id === 'v90spaf') { if (dirty()) { notify('w', 'Save first', 'Save the canvass, then open the Pre-Award Technical Verification.'); return; } kClose(); k57Spaf(d); return; }
     if (t.id === 'v90cpm') { var pw = t.parentNode, m0 = pw.querySelector('.v90pm'); if (m0) { m0.remove(); return; }
-      pw.insertAdjacentHTML('beforeend', '<div class="v90pm"><button type="button" data-pa="pv">👁 Abstract of canvass · print preview</button><button type="button" data-pa="pr">🖨 Abstract · print / PDF</button>' + (d.spaf ? '<button type="button" data-pa="sp">SPAF form</button>' : '') + '</div>'); return; }
-    if ((b = t.closest('[data-pa]'))) { var a1 = b.dataset.pa; b.parentNode.remove(); if (a1 === 'pv') $('v90aoc') ? $('v90aoc').click() : v90OpenPv('Abstract of canvass · PR ' + p.PR_No, '<div class="v8print">' + paper() + '</div>', function () { printSlip('<div class="v8print">' + paper() + '</div>'); }); else if (a1 === 'pr') printSlip('<div class="v8print">' + paper() + '</div>'); else { kClose(); k57Spaf(d); } return; }
+      pw.insertAdjacentHTML('beforeend', '<div class="v90pm"><button type="button" data-pa="pv">👁 ' + AN + ' · print preview</button><button type="button" data-pa="pr">🖨 Abstract · print / PDF</button>' + (d.spaf ? '<button type="button" data-pa="sp">SPAF form</button>' : '') + '</div>'); return; }
+    if ((b = t.closest('[data-pa]'))) { var a1 = b.dataset.pa; b.parentNode.remove(); if (a1 === 'pv') $('v90aoc') ? $('v90aoc').click() : v90OpenPv(AN + ' · PR ' + p.PR_No, '<div class="v8print">' + paper() + '</div>', function () { printSlip('<div class="v8print">' + paper() + '</div>'); }); else if (a1 === 'pr') printSlip('<div class="v8print">' + paper() + '</div>'); else { kClose(); k57Spaf(d); } return; }
     if (t.id === 'v90csv') { var sw = t.parentNode, m1 = sw.querySelector('.v90pm'); if (m1) { m1.remove(); return; }
       sw.insertAdjacentHTML('beforeend', '<div class="v90pm v90pmr"><button type="button" data-sv="0">Save draft<small>Keep it on this tab</small></button>' + (TAB < 2 ? '<button type="button" data-sv="1">Save and go to ' + ['Abstract', 'Compliance', 'Technical verification'][TAB] + '</button>' : '<button type="button" data-sv="0">Save</button>') + '</div>'); return; }
     if ((b = t.closest('[data-sv]'))) { var go1 = b.dataset.sv === '1'; b.parentNode.remove(); sync();
@@ -16106,6 +16125,7 @@ function v90Canvass(d, tab) {
   bx.addEventListener('change', function (e) { var t = e.target;
     if (t.dataset.qc != null) { Q[+t.dataset.qc].on = t.checked; paint(); return; }
     if (t.dataset.qd2 != null) { Q[+t.dataset.qd2].doc = t.checked; paint(); return; }
+    if (t.dataset.qu != null) { var q7 = Q[+t.dataset.qu], u7 = v5r2(num(t.value)); q7.prices = [u7 ? String(u7) : '']; q7.amount = u7 ? String(sum160(IT, q7.prices)) : ''; paint(); return; }
     if (t.dataset.qa != null) { Q[+t.dataset.qa].amount = String(num(t.value) || ''); paint(); return; }
     if (t.id === 'cvWin') { V.abstract.supplier = t.value; auto = !t.value; paint(); return; }
     if (t.id === 'cvRes') { V.quotes.cresult = t.value; paint(); return; }
@@ -18001,7 +18021,7 @@ function k63Tax(gross, vat, cls) { var nv = vat === 'NON-VAT', base = nv ? gross
   var ewt = v5r2(base * er / 100), fv = v5r2(base * fr / 100); return { base: v5r2(base), er: er, fr: fr, ewt: ewt, fvat: fv, less: v5r2(ewt + fv), net: v5r2(gross - ewt - fv), nv: nv }; }
 function k63Facts(d, V, no, src) { var it = k62Items(k62M(d, src || 'price').values || {}, d), amt = k62Num(V.amount), tot = it.reduce(function (s, r) { return s + k62Num(r.qty) * k62Num(r.abc); }, 0);
   var items = it.map(function (r) { var q = k62Num(r.qty) || 1; return { qty: String(r.qty || '1'), unit: r.unit || '', desc: r.desc || '', price: String(tot ? v5r2(k62Num(r.abc) * amt / tot) : v5r2(amt / q)) }; });
-  var F = v5Facts(d, { kind: V.kind, vat: V.vat === 'NON-VAT' ? 'Non-VAT' : 'VAT-registered', amount: V.amount, items: JSON.stringify(items), prepared: V.prepared, poPrepared: V.prepared });
+  var F = v5Facts(d, { kind: V.kind, vat: V.vat === 'NON-VAT' ? 'Non-VAT' : 'VAT-registered', amount: V.amount, items: JSON.stringify(items), prepared: V.prepared, poPrepared: V.prepared, term: (k62M(d, src || 'price').values || {}).delivery || '' });
   var s = k62Sup(V.supplier); if (s) { F.sup = s; F.supName = s.name; }
   var T = k63Tax(F.gross, V.vat, V.cls); F.er = T.er; F.fr = T.fr; F.ewt = T.ewt; F.fvat = T.fvat; F.less = T.less; F.net = T.net; F.po = no || ''; F.noa = ''; F.rfq = k62M(d, src || 'price').docNo || F.rfq; return F; }
 function k63Con(d, tab, o) { o = o || { src: 'price', amt: 'eligibility', sub: 'Direct Acquisition · milestone 4 · no NOA', title: 'Contract', tabs: ['PO / JO', 'Tax', 'Routing'] };
@@ -18161,17 +18181,17 @@ function k64Rfq(d, tab) {
     body: 'Dear ' + (s.rep || 'Sir/Madam') + ',\n\nGood day!\n\nPRO NCR requests your quotation for ' + k64Title(d) + ' (PR No. ' + d.pr.PR_No + '). The Request for Quotation (' + (no || 'RFQ') + ') and technical specifications are attached. Please submit from ' + (k60Date(V.from) || '') + ' to ' + (k60Date(V.to) || '') + '.\n\nThank you.\n\nProcurement Unit\nPhilHealth Regional Office NCR' }; };
   var r2 = V.round === '2';
   var F = k63Form(d, { id: id, title: 'Request for Quotation' + (r2 ? ' · round 2' : ''), orig: x.values || {}, sub: k64Sub(d, k64Num(d, id), r2 ? 'round 1 stays on the record' : lov ? 'at least 3 ' + vn + 's' : ''), pill: ['RFQ no.', no || 'given on save'], tabs: ['Preparation', 'Send'].concat(pg ? ['PhilGEPS posting'] : []),
-    valid: function () { sync(); if (lov && ven.length < 3) { notify('w', 'Add at least 3 ' + vn + 's', 'The RFQ goes to at least 3 ' + vn + 's.'); return false; } if (pg && (!V.pgref || !V.posted || !V.closing)) { notify('w', 'PhilGEPS posting is missing', 'Enter the PhilGEPS ref no., date posted and closing date (ABC ₱200,000.00 and above).'); return false; } return true; }, tab: tab, V: V, before: sync, reopen: function (r, t) { k64Rfq(r, t); }, gridInput: function (t, w) { k63GridLive(t, w, it, Number(d.pr.ABC) || 0); sync(); },
+    valid: function () { sync(); if (lov && ven.length < 3) { notify('w', 'Add at least 3 ' + vn + 's', 'The RFQ goes to at least 3 ' + vn + 's.'); return false; } if (!V.delivery && !x.done) { notify('w', 'Choose the delivery schedule', 'It is on the Preparation tab and prints on the RFQ.'); return false; } if (pg && (!V.posted || !V.closing)) { notify('w', 'PhilGEPS posting is missing', 'Enter the date posted and the closing date (ABC ₱200,000.00 and above).'); return false; } return true; }, force: function () { return pg && !!V.prepared && !V.pgref; }, tab: tab, V: V, before: sync, reopen: function (r, t) { k64Rfq(r, t); }, gridInput: function (t, w) { k63GridLive(t, w, it, Number(d.pr.ABC) || 0); sync(); },
     pick: function (p, paint) { if (p.key === 'ven') { if (ven.indexOf(p.id) < 0) ven.push(p.id); sync(); } else V[p.key] = p.id; paint(); },
     body: function (t) {
       if (t === 0) return (r2 ? k62Row('Round 1', '<div class="k63ro">' + esc((V.prevNo || 'RFQ') + (V.prevSent ? ' · sent ' + k60Date(V.prevSent) : '') + ' · canvass failed') + '</div>') : '') + k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Period of submission', '<div class="k63pair">' + k62Date('from', V.from) + '<span>to</span>' + k62Date('to', V.to) + '</div>') +
+        k62Row('Delivery schedule', del160(V.delivery)) +
         k62Row('Items', '<span class="v5seg"><button type="button" data-k62mi="0" class="' + (mi ? '' : 'on') + '">Single item</button><button type="button" data-k62mi="1" class="' + (mi ? 'on' : '') + '">Multiple items</button></span>') +
         '<label></label><div>' + k63Grid(mi ? it : it.slice(0, 1), mi, Number(d.pr.ABC) || 0) + '</div>' +
         k62Row('', '<div class="k62cap">' + (svp ? 'The RFQ is a template. Print ▾ only.' : lov ? 'Cover letter and RFQ are templates (Garamond · Section 35.9, RA 12009). Print ▾ has both.' : 'Invitation letter and RFQ are templates. Print ▾ has both.') + '</div>');
-      if (t === 2) return k62Row('PhilGEPS ref no.', '<input data-k="pgref" value="' + esc(V.pgref || '') + '" style="width:160px">') + k62Row('Date posted', k62Date('posted', V.posted)) + k62Row('Closing date', k62Date('closing', V.closing)) + k62Row('', '<div class="k62cap">Only when the ABC is ₱200,000.00 and above. Below that, Send is the last tab.</div>');
+      if (t === 2) return k62Row('PhilGEPS posting control no.', '<div class="k63ro">' + esc(V.pgref || 'given on save') + '</div>', 'Given by KAIROS when the RFQ is saved. It prints on the RFQ.') + k62Row('Date posted', k62Date('posted', V.posted)) + k62Row('Closing date', k62Date('closing', V.closing)) + k62Row('', '<div class="k62cap">Only when the ABC is ₱200,000.00 and above. Below that, Send is the last tab.</div>');
       var k = V.via !== 'Gmail', opts = (S.sup || []).map(function (z) { return '<option value="' + esc(z.id) + '">' + esc(z.name) + '</option>'; }).join('');
-      var who = lov ? k62Row(Vn + 's', '<table class="k63tx"><tr><th>' + Vn + '</th><th>Email</th>' + (k ? '' : '<th style="width:230px">Copy</th>') + '<th style="width:30px"></th></tr>' + ven.map(function (vid, i) { var z = k62Sup(vid) || { name: vid }; return '<tr><td>' + esc(z.name) + '</td><td>' + esc(z.email || '—') + '</td>' + (k ? '' : '<td><button type="button" class="btn" data-k64vc="' + i + ':to">Address</button> <button type="button" class="btn" data-k64vc="' + i + ':subject">Subject</button> <button type="button" class="btn" data-k64vc="' + i + ':body">Message</button></td>') + '<td><a href="#" class="red" data-k64vx="' + i + '">×</a></td></tr>'; }).join('') +
-          '<tr><td colspan="' + (k ? 3 : 4) + '">' + k63Pick('ven', '', '+ Add a ' + vn + ' · type to search the Supplier Directory') + '</td></tr></table><div class="k62cap">One email per ' + vn + ' · the message is the approved template (not shown)' + (ven.length < 3 ? ' · <span class="red">at least 3 ' + vn + 's</span>' : '') + '</div>')
+      var who = lov ? k62Row(Vn + 's', sendTable160(ven, k, Vn, vn) + '<div class="k62cap">One email per ' + vn + ' · the message is the approved template (not shown)' + (ven.length < 3 ? ' · <span class="red">at least 3 ' + vn + 's</span>' : '') + '</div>')
         : k62Row('Supplier', k63Pick('supplier', V.supplier, 'Type to search the Supplier Directory'));
       var m = mail(k62Sup(V.supplier));
       return k62Row('Send by', '<span class="v5seg"><button type="button" data-k64via="KAIROS" class="' + (k ? 'on' : '') + '">Send from KAIROS</button><button type="button" data-k64via="Gmail" class="' + (k ? '' : 'on') + '">Copy to Gmail</button></span>') + who +
@@ -18196,6 +18216,7 @@ function k64Rfq(d, tab) {
           .then(function () { busy(t, false); if (ok) { V.sentAt = fmtDT(new Date()); if (!V.sent) V.sent = todayISO(); notify('s', 'Sent to ' + ok + (lov ? ' ' + vn + (ok === 1 ? '' : 's') : ''), bad.join(' · ')); } else notify('e', "Couldn't send", bad.join(' · ')); paint(); }); return; } },
     change: function (e, paint) { var t = e.target;
       if (t.dataset.k62it) { var a = t.dataset.k62it.split(':'); it[+a[0]][a[1]] = t.value; sync(); return; }
+      if (delPick160(t, V, paint)) return;
       if (t.id === 'k64va' && t.value) { if (ven.indexOf(t.value) < 0) ven.push(t.value); sync(); paint(); return; }
       if (t.id === 'k64f') k63Upload(d, t.files, $('k64fb'), function (L) { FI = FI.concat(L); V.files = FI.map(function (f) { return f.name; }).join(', '); paint(); }); } });
   loadSuppliers().then(function () { F.paint(); }).catch(function () {});
@@ -18317,6 +18338,7 @@ function k65Award(d, tab) {
   if (!V.supplier && ab.supplier) { V.supplier = ab.supplier; V.supplierName = ab.supplierName || ''; } if (!V.amount && ab.amount) V.amount = ab.amount;
   if (!V.kind) V.kind = /service|catering|meal|repair|rental|lease|hauling|transport/i.test(p.Particulars || '') ? 'JO (services)' : 'PO (goods)';
   if (!V.cls) V.cls = /^JO/.test(V.kind) ? 'Services' : 'Goods'; if (!V.vat) V.vat = 'VAT-registered';
+  if (!V.term) V.term = (k62M(d, 'rfqs').values || {}).delivery || '';
   if (!V.term) V.term = /^JO/.test(V.kind) ? 'As scheduled' : ((S.lists && S.lists.terms || []).filter(function (t) { return /^30 working/i.test(t); })[0] || '30 working days');
   if (!V.prepared) V.prepared = todayISO(); if (!V.poPrepared) V.poPrepared = V.prepared;
   var facts = function () { var F = v5Facts(d, V), T = k63Tax(F.gross, V.vat === 'Non-VAT' ? 'NON-VAT' : 'VAT', V.cls); F.er = T.er; F.fr = T.fr; F.ewt = T.ewt; F.fvat = T.fvat; F.less = T.less; F.net = T.net; F.noa = x.docNo || ''; F.po = x.docNo2 || ''; return F; };
@@ -18440,7 +18462,7 @@ kRfqBuilder = (function (orig) { return function (prNo) { var d = S.det.assess, 
 /* ============ v133: official RFQ paper (cover page + Annex A + Annex B) for DC / LOV / SVP · LOV Abstract of Quotations (aoc_lov) ·
    LOV round 2 · Legal endorsement from a template typed in Master data ============ */
 function k64RfqDoc(d, V, no, it) {
-  var f = Object.assign({}, d.rfqForm || {}, { items: (it || []).filter(function (x) { return x.desc || x.qty; }).map(function (x) { return { qty: x.qty, unit: x.unit, desc: x.desc, price: x.abc }; }), title: k64Title(d) });
+  var f = Object.assign({}, d.rfqForm || {}, { items: (it || []).filter(function (x) { return x.desc || x.qty; }).map(function (x) { return { qty: x.qty, unit: x.unit, desc: x.desc, price: x.abc }; }), title: k64Title(d), pgneed: k64Tpl(d) === 'svp' && Number(d.pr.ABC) >= 200000, pgno: V.pgref || '' }); if (V.delivery) f.delivery = V.delivery;
   var dd = Object.assign({}, d, { docs: Object.assign({}, d.docs || {}, { RFQ: { Date1: V.prepared || '', Date2: V.from || '', Date3: V.to || '', Doc_No: no || '' } }) });
   try { return rfqDoc(dd, f); } catch (e) { return k62RpvPaper(d, V, no).replace('REQUEST FOR PRICE VALIDATION', 'REQUEST FOR QUOTATION'); } }
 
@@ -20095,8 +20117,8 @@ function dress157(w) { var c = w._c157, d = c && c.d; if (!d || !d.pr || !on157(
   else if (ro) h = '<div class="n157 re">Finished. Changing it needs a reason.<br>' + bt('back', 'Go back') + '</div>';
   var on = bx.querySelector('.n157'); if (on) on.remove(); if (h) bx.insertAdjacentHTML('afterbegin', h);
   if (!ro && s !== 'check' && !P) return;
-  var key = function (e) { var q = e.dataset; if (q.k153g) return q.k153g.split('|')[0]; if (q.k153up) return q.k153up.split('|')[0]; if (q.k153t) return q.k153t; if (q.k63pk) return q.k63pk; if (q.k62it || q.k62mi || q.k62add) return 'items'; if (q.k63k) return 'kind'; if (q.k63r) return 'eresult'; if (q.k) return q.k; var pk = e.closest('[data-k63pk]'); return pk ? pk.dataset.k63pk : e.closest('[data-k64vx]') ? 'venues' : ''; }, V0 = x.values || {}, open = 0;
-  [].forEach.call(bx.querySelectorAll('input,select,textarea,button'), function (e) { if (e.disabled || e.closest('.n157,.k153act,.k155s,.k63tabs') || e.matches(SEND157) || e.dataset.k64route || e.dataset.k64pick || e.dataset.p157) return; var k = key(e), lk;
+  var key = function (e) { var q = e.dataset; if (e.id === 'k160dl') return 'delivery'; if (q.k153g) return q.k153g.split('|')[0]; if (q.k153up) return q.k153up.split('|')[0]; if (q.k153t) return q.k153t; if (q.k63pk) return q.k63pk; if (q.k62it || q.k62mi || q.k62add) return 'items'; if (q.k63k) return 'kind'; if (q.k63r) return 'eresult'; if (q.k) return q.k; var pk = e.closest('[data-k63pk]'); return pk ? pk.dataset.k63pk : e.closest('[data-k64vx]') ? 'venues' : ''; }, V0 = x.values || {}, open = 0;
+  [].forEach.call(bx.querySelectorAll('input,select,textarea,button'), function (e) { if (e.disabled || e.closest('.n157,.k153act,.k155s,.k63tabs') || e.matches(SEND157) || e.dataset.k64route || e.dataset.k64pick || e.dataset.p157 || e.dataset.qp != null) return; var k = key(e), lk;
     if (P) lk = !!k && P.indexOf(k) >= 0; else lk = !(k && k !== 'items' && !c.cv && String(V0[k] == null ? '' : V0[k]).trim() === '' && s !== 'check' && !e.dataset.k153g && e.tagName !== 'SELECT');
     if (!lk) { if (e.type !== 'button' || !P) open++; return; } e.disabled = true; var u = e.closest('.k62up'); if (u) u.classList.add('off157');
     if (P && e.type !== 'button') { var g = e.closest('.k62g>div'); if (g && !g.querySelector('.h157')) g.insertAdjacentHTML('beforeend', '<div class="k62cap h157">Printed on the paper, so it stays locked.</div>'); } });
@@ -20406,6 +20428,149 @@ body.d9full #lkDock{max-height:38%;margin:0 12px 8px}
   window.addEventListener('beforeunload', function (e) { if (D9.ltrDirty) { e.preventDefault(); e.returnValue = ''; } });
 })();
 </script><!--/v159-->
+<style id="v160css">
+/* supplier lists in the send windows: the address goes under the name, nothing is wider than the window */
+.kwin table.s160{table-layout:fixed;width:100%}.kwin .s160 td,.kwin .t160 td{white-space:normal!important}.s160 td{overflow-wrap:anywhere;vertical-align:middle}.s160 td small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.s160 .cp160{display:flex;gap:4px}.s160 .cp160 .btn{flex:1 1 0;min-width:0;padding:0 4px!important;text-align:center}
+.s160 .x160{text-align:center;padding:0!important}.s160 .x160 a{display:block;padding:5px 0;text-decoration:none}
+.k62w .k62g>div{min-width:0;max-width:100%}.k62w .k63cp>.k63ro{min-width:0}.k62w .k62up span{overflow-wrap:anywhere;min-width:0}
+/* quotations received */
+.kwin.v90cv table.t160{table-layout:fixed}.t160 td{overflow-wrap:anywhere}.kwin .t160 td.amt{text-align:right;white-space:nowrap!important}.t160 td.rem160{color:var(--muted);overflow-wrap:anywhere;white-space:normal}.t160 .l160{display:none}
+.t160 .pr160{background:none;border:0;padding:2px 0 2px 8px;font:inherit;color:var(--link);cursor:pointer;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}.t160 small.w160{display:block;color:var(--warn);font-size:10px;white-space:normal}
+/* unit costs of one supplier */
+.kd-ov.k160 .kd{width:760px;max-width:100%!important;max-height:100%;overflow:auto;padding:14px 16px!important;box-sizing:border-box;font-size:11px}
+.k160 h3{margin:0;font-size:14px}.k160 p{margin:3px 0 10px;color:var(--muted);font-size:11px}.k160 table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:11px}
+.k160 th{font-weight:400;color:var(--muted);text-align:left;background:var(--hover)}.k160 th,.k160 td{border:1px solid var(--line);padding:4px 6px;vertical-align:middle;overflow-wrap:anywhere;white-space:normal!important}.k160 .r{text-align:right}
+.k160 td input{width:100%;box-sizing:border-box;height:26px;text-align:right;border:1px solid var(--field);border-radius:4px;background:var(--card);color:var(--ink);padding:0 6px;font:inherit}.k160 .tot td{font-weight:700;background:var(--hover)}
+.k160 .f160{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:12px}.k160 .f160 span{flex:1;color:var(--muted)}.k160 .red{color:var(--bad)}.k160 .ok{color:var(--good)}.k160 .amb{color:var(--warn)}.k160 .l160{display:none}
+/* the optional milestone */
+.jtbl .jr.o160{opacity:1}.jtbl .jr.o160 .jd{background:none!important;border:1px dashed var(--field)!important;color:var(--muted)!important;border-radius:50%}.jtbl .jr.o160 .jb b{color:var(--ink);font-weight:700}.jtbl .jr.o160 .jb b,.jtbl .jr.o160 .jb small,.jtbl .jr.o160 .jru{opacity:1}
+/* abstract: Garamond, A4 landscape, one page */
+.v8aoq.a160{font-family:Garamond,'EB Garamond',Georgia,serif;font-size:calc(10pt*var(--f160,1));line-height:1.15;color:#000;background:#fff;padding:2mm}
+.a160 table.m160 td{padding:1px 3px;overflow-wrap:anywhere;white-space:normal;line-height:1.15;height:auto;font-size:1em}.a160 .dp160{text-align:left;font-weight:bold;margin:0 0 .5em}.a160 .tl160{text-align:center;font-weight:bold;text-decoration:underline;font-size:1.55em;margin:0 0 .4em}
+.a160 table.m160 td.c{text-align:center}.a160 table.m160 td.r{text-align:right;white-space:nowrap;overflow-wrap:normal}.a160 table.m160 td.l{text-align:left}.a160 table.m160 td.s{font-size:.88em}.a160 table.m160 td.sp{font-size:1.1em;font-weight:bold}
+.a160 table.m160{border:2px solid #000}.a160 table.m160 .bl{border-left:2px solid #000}.a160 table.m160 .tt td{border-top:2px solid #000;border-bottom:2px solid #000;font-weight:bold;font-size:1.05em}.a160 table.m160 tr{break-inside:avoid}
+.a160 table.m160 td.ce{font-size:1.08em;padding:.5em 1em;border-top:2px solid #000}.a160 table.m160 td.g{background:#f2f2f2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.a160 table.q160{border:0}.a160 table.q160 td.ce{border-top-width:1px}.a160 table.sg160{width:100%;margin-top:.6em;table-layout:fixed;break-inside:avoid;border:0}.a160 table.sg160 td{border:0;text-align:left;vertical-align:top;padding:0 .6em;line-height:1.2;white-space:normal;font-size:1.08em}.a160 .sg160 .gap{height:2.6em}
+.a160+.a160{break-before:page}
+@media(max-width:600px){
+.kwin.v90cv .v5g{grid-template-columns:minmax(0,1fr)!important}.kwin.v90cv .v5g>.l{padding-top:4px!important}.kwin.v90cv .v90ctot{flex-wrap:wrap}
+.kwin.k62w .k62g .k63pair{flex-wrap:wrap}.kwin.k62w .k63pair>*{max-width:100%}
+.kwin table:is(.s160,.t160),.k160 table{display:block;border:0}.kwin :is(.s160,.t160) tbody,.k160 tbody{display:block}:is(.s160,.t160) :is(thead,.h160),.k160 .h160{display:none!important}
+.kwin .s160 tr{display:grid;grid-template-columns:minmax(0,1fr) 40px;gap:4px;padding:8px;border:1px solid var(--line);border-top:0}.kwin .s160 tr:first-child,.kwin .s160 .h160+tr{border-top:1px solid var(--line)}
+.kwin .s160 td{display:block;border:0!important;padding:0!important;width:auto!important}.s160 td.cw160{grid-column:1/-1;grid-row:2}.s160 .cp160 .btn{min-height:40px}.s160 td.nm160{grid-column:1}.s160 td.x160{grid-column:2;grid-row:1}.s160 td.x160 a{font-size:18px;min-height:36px;line-height:36px;padding:0}.s160 td.add160{grid-column:1/-1}
+.kwin .t160 tr{display:grid;grid-template-columns:26px minmax(0,1fr) 30px;gap:5px 6px;padding:9px 0;border-bottom:1px solid var(--line)}.kwin .t160 td{display:block;border:0!important;padding:0!important;grid-column:2;text-align:left!important}
+.kwin .t160 td.ck160{grid-column:1;grid-row:1}.kwin .t160 td.x160{grid-column:3;grid-row:1}.t160 .l160{display:inline-block;min-width:92px;color:var(--muted)}.kwin .t160 td:is(.u160,.amt) input{width:130px!important;height:36px}.t160 .pr160{min-height:36px}.t160 td:empty{display:none!important}
+.k160 tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--line)}.k160 td{display:block;border:0!important;padding:0!important;background:none!important;text-align:left!important}.k160 td.d160,.k160 td.in160{grid-column:1/-1}.k160 td input{height:40px;font-size:16px}.k160 .l160{display:inline;color:var(--muted)}.k160 .f160 .btn{min-height:40px}
+.k160 .tot .hid160{display:none}
+.kwin table.k63grid,.kwin .k63grid tbody{display:block}.kwin .k63grid tr:first-child{display:none}.kwin .k63grid tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 8px;padding:8px;border-bottom:1px solid var(--line)}.kwin .k63grid td{display:block;border:0!important;padding:0!important;text-align:left}.kwin .k63grid td:nth-child(3),.kwin .k63grid td.add,.kwin .k63grid td[colspan]{grid-column:1/-1;text-align:left!important}
+.kwin .k63grid td input{border:1px solid var(--field)!important;border-radius:6px!important;height:36px;text-align:left!important}.k63grid tr:not(.k63gt) td:not(.add)::before{display:block;color:var(--muted);font-size:10px;content:'Total'}.k63grid td:nth-child(1):not([colspan])::before{content:'Qty'!important}.k63grid td:nth-child(2):not([colspan])::before{content:'Unit'!important}.k63grid td:nth-child(3)::before{content:'Description and technical specifications'!important}.k63grid td:nth-child(4)::before{content:'ABC unit cost'!important}.kwin .k63grid .k63gt td{grid-column:1/-1}
+}
+</style>
+<script>
+/* ============ v160: fixes asked on 1 Jan 2027 ============
+   RFQ: the Send tab fits, delivery schedule, PhilGEPS posting control no. given by KAIROS · Abstract of Canvass for several items (approved v114 / v115)
+   with a second window for the unit costs · Pre-Award Technical Verification always on the milestone list. */
+function n160(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')) || 0; }
+/* ---- delivery schedule: the Contract terms of Master data ---- */
+function del160(v) { var L = ((S.lists || {}).terms || []).slice(); if (!L.length) L = ['As scheduled', '15 working days', '30 working days', '30 calendar days', '5 months upon receipt of NTP']; if (v && L.indexOf(v) < 0) L.push(v);
+  return '<select id="k160dl"><option value="">Choose the delivery schedule</option>' + L.map(function (t) { return '<option' + (t === v ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '<option value="__other">Other…</option></select>'; }
+function delPick160(t, V, paint) { if (t.id !== 'k160dl') return false; if (t.value !== '__other') { V.delivery = t.value; paint(); return true; }
+  kAskText({ title: 'Delivery schedule', label: 'Delivery schedule', placeholder: 'e.g. 45 working days', ok: 'Use this' }).then(function (x) { x = String(x || '').trim(); if (x) V.delivery = x.slice(0, 120); paint(); }); return true; }
+/* ---- suppliers the RFQ goes to ---- */
+function sendTable160(ven, k, Vn, vn) { var w = k ? '' : '<col style="width:216px">';
+  return '<table class="k63tx s160"><colgroup><col>' + w + '<col style="width:34px"></colgroup><tr class="h160"><th>' + Vn + '</th>' + (k ? '' : '<th>Copy</th>') + '<th></th></tr>' + ven.map(function (id, i) { var z = k62Sup(id) || { name: id };
+    return '<tr><td class="nm160">' + esc(z.name) + '<small>' + esc(z.email || 'No email in the Supplier Directory') + '</small></td>' + (k ? '' : '<td><div class="cp160">' + [['to', 'Address'], ['subject', 'Subject'], ['body', 'Message']].map(function (x) { return '<button type="button" class="btn" data-k64vc="' + i + ':' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div></td>').replace('<td><div', '<td class="cw160"><div') +
+      '<td class="x160"><a href="#" class="red" data-k64vx="' + i + '" aria-label="Remove ' + esc(z.name) + '">×</a></td></tr>'; }).join('') +
+    '<tr><td class="add160" colspan="' + (k ? 2 : 3) + '">' + k63Pick('ven', '', '+ Add a ' + vn + ' · type to search the Supplier Directory') + '</td></tr></table>'; }
+
+/* ---- items of the RFQ and the unit costs of one supplier ---- */
+function it160(d) { var L = []; try { L = JSON.parse((k62M(d, 'rfqs').values || {}).items || '[]') || []; } catch (e) {} if (!L.length) L = ((d.rfqForm || {}).items || []);
+  return L.filter(function (x) { return x && (x.desc || x.qty); }).map(function (x) { return { qty: String(x.qty || ''), unit: String(x.unit || ''), desc: String(x.desc || ''), abc: n160(x.abc || x.cost || x.price) }; }); }
+function qty160(x) { return n160(x && x.qty) || 1; }
+function sum160(it, P) { return v5r2((it.length ? it : [{}]).reduce(function (s, x, i) { return s + qty160(x) * n160((P || [])[i]); }, 0)); }
+/* one item, only the total on record: its unit cost when it divides to the centavo */
+function unit160(it, q) { if (q.prices) return n160(q.prices[0]); var a = n160(q.amount), y = qty160(it[0]), u = v5r2(a / y); return a && v5r2(u * y) === a ? u : 0; }
+function short160(it, q) { if (!q.on || !q.prices || it.length < 2) return ''; var n = it.filter(function (x, i) { return n160(q.prices[i]); }).length; return n && n < it.length ? n + ' of ' + it.length + ' items priced' : ''; }
+function quotes160(it, Q, ranked, B, ABC, lo, sup, kn) { var mi = it.length > 1, R = ranked();
+  var cols = mi ? [70, 0, 176, 168, 58, 26] : [70, 0, 112, 112, 150, 58, 26], all = Q.length && Q.every(function (q) { return q.on; }), dn = B.length && Q.filter(function (q) { return q.on; }).every(function (q) { return q.doc; });
+  return '<table class="v8t t160"><colgroup>' + cols.map(function (c) { return '<col' + (c ? ' style="width:' + c + 'px"' : '') + '>'; }).join('') + '</colgroup><thead><tr><th class="c"><label class="v90hl"><input type="checkbox" data-qall="on"' + (all ? ' checked' : '') + ' title="Select all">Quoted</label></th><th>Supplier</th>' + (mi ? '' : '<th class="r">Unit cost (₱)</th>') + '<th class="r">Bid amount (₱)</th><th style="white-space:normal">Remarks on the abstract</th><th class="c"><label class="v90hl"><input type="checkbox" data-qall="doc"' + (dn ? ' checked' : '') + ' title="Select all">Docs</label></th><th></th></tr></thead><tbody>' +
+    Q.map(function (q, i) { var a = n160(q.amount), ov = q.on && a > ABC, s0 = sup(q.id), sh = short160(it, q), u = mi ? 0 : unit160(it, q);
+      return '<tr class="' + (q.on ? '' : 'off') + '"><td class="c ck160"><input type="checkbox" data-qc="' + i + '" aria-label="' + esc(q.name) + ' quoted"' + (q.on ? ' checked' : '') + '></td><td>' + esc(q.name) + (lo && lo.id === q.id ? ' <span class="v8tg g">lowest</span>' : '') + '<small class="v90cs">' + esc(q.id) + (s0.cat ? ' · ' + esc(s0.cat) : '') + (!q.sent ? ' · not sent the RFQ (quoted on their own)' : '') + '</small></td>' +
+        (mi ? '' : '<td class="u160">' + (q.on ? '<span class="l160">Unit cost</span><input class="v8in r" data-qu="' + i + '" value="' + (u ? esc(v5pe(u)) : '') + '" placeholder="0.00" inputmode="decimal" aria-label="Unit cost of ' + esc(q.name) + '">' : '') + '</td>') +
+        '<td class="amt">' + (q.on ? '<span class="l160">Bid amount</span><span' + (ov ? ' class="r"' : '') + '>' + (a ? v5pe(a) : mi ? '' : '0.00') + '</span>' + (mi ? '<button type="button" class="pr160" data-qp="' + i + '">✎ Prices</button>' + (sh ? '<small class="w160">' + sh + '</small>' : '') : '') : '<span class="v90cap">No quotation</span>') + '</td>' +
+        '<td class="rem160">' + esc(v8rmk(q, R.indexOf(q), B.length, ABC)) + '</td><td class="c">' + (q.on ? '<span class="l160">Docs complete</span><input type="checkbox" data-qd2="' + i + '"' + (q.doc ? ' checked' : '') + ' aria-label="Documents of ' + esc(q.name) + '">' : '') + '</td><td class="c x160">' + (!q.sent ? '<a href="#" data-rm="' + i + '" class="v8x">✕</a>' : '') + '</td></tr>'; }).join('') + '</tbody></table>' +
+    '<div class="v90cap">' + (mi ? it.length + ' items in the RFQ. Press ✎ Prices to enter the unit costs; the bid amount is their total.' : 'Bid amount = unit cost × ' + esc(v5pe(qty160(it[0])).replace(/\.00$/, '')) + (it[0] && it[0].unit ? ' ' + esc(it[0].unit) : '')) + '</div>'; }
+/* the second window: unit costs of one supplier */
+function prices160(d, it, q, ABC, ro, done) { var P = it.map(function (x, i) { return q.prices && n160(q.prices[i]) ? String(n160(q.prices[i])) : ''; }), from = document.activeElement, o = document.createElement('div'); o.className = 'kd-ov k160';
+  o.innerHTML = '<div class="kd" role="dialog" aria-modal="true" aria-label="Prices of ' + esc(q.name) + '"><h3>Prices · ' + esc(q.name) + '</h3><p>PR ' + esc(d.pr.PR_No) + ' · ' + esc(k62M(d, 'rfqs').docNo || '') + ' · ' + it.length + ' items. Leave an item blank when the supplier did not quote it.</p>' +
+    '<table><colgroup><col style="width:58px"><col style="width:66px"><col><col style="width:96px"><col style="width:112px"><col style="width:108px"></colgroup><tr class="h160"><th class="r">Qty</th><th>Unit</th><th>Item</th><th class="r">ABC unit cost</th><th class="r">Unit cost (₱)</th><th class="r">Total</th></tr>' +
+    it.map(function (x, i) { return '<tr><td class="r"><span class="l160">Qty </span>' + esc(x.qty) + '</td><td>' + esc(x.unit) + '</td><td class="d160">' + esc(x.desc) + '</td><td class="r"><span class="l160">ABC unit cost </span>' + (x.abc ? v5pe(x.abc) : '') + '</td><td class="in160"><input data-i="' + i + '" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-label="Unit cost, ' + esc(x.desc.slice(0, 60)) + '" value="' + (P[i] ? v5pe(n160(P[i])) : '') + '"' + (ro ? ' disabled' : '') + '></td><td class="r"><span class="l160">Total </span><span data-t="' + i + '"></span></td></tr>'; }).join('') +
+    '<tr class="tot"><td colspan="4" class="r d160">Bid amount</td><td class="hid160"></td><td class="r" data-g></td></tr></table><div class="f160"><span data-m></span>' + (ro ? '<button type="button" class="btn" data-x>Close</button>' : '<button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn primary" data-ok>Use these prices</button>') + '</div></div>';
+  document.body.appendChild(o);
+  var live = function () { it.forEach(function (x, i) { var v = v5r2(qty160(x) * n160(P[i])); o.querySelector('[data-t="' + i + '"]').textContent = v ? v5pe(v) : '-'; }); var g = sum160(it, P), n = P.filter(n160).length; o.querySelector('[data-g]').textContent = v5pe(g);
+    o.querySelector('[data-m]').innerHTML = !g ? (n160(q.amount) ? 'Recorded before as one total: ₱' + v5pe(n160(q.amount)) : '') : (g > ABC ? '<span class="red">Above the ABC by ₱' + v5pe(g - ABC) + '</span>' : '<span class="ok">Within the ABC</span>') + (n < it.length ? ' · <span class="amb">' + n + ' of ' + it.length + ' items priced</span>' : ''); };
+  var shut = function () { document.removeEventListener('keydown', key, true); o.remove(); try { if (from && from.isConnected) from.focus({ preventScroll: true }); } catch (e) {} };
+  var key = function (e) { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); shut(); return; } var I = [].slice.call(o.querySelectorAll('input:not(:disabled),button')), i = I.indexOf(document.activeElement);
+    if (e.key === 'Enter' && I[i] && I[i].tagName === 'INPUT') { e.preventDefault(); I[i + 1].focus(); if (I[i + 1].select) I[i + 1].select(); } else if (e.key === 'Tab' && (i < 0 || (e.shiftKey ? i === 0 : i === I.length - 1))) { e.preventDefault(); I[e.shiftKey ? I.length - 1 : 0].focus(); } };
+  document.addEventListener('keydown', key, true);
+  o.addEventListener('input', function (e) { if (e.target.dataset.i != null) { var v = n160(e.target.value); P[+e.target.dataset.i] = v ? String(v5r2(v)) : ''; live(); } });
+  o.addEventListener('change', function (e) { if (e.target.dataset.i != null) { e.stopPropagation(); var v = P[+e.target.dataset.i]; e.target.value = v ? v5pe(n160(v)) : ''; } });
+  o.addEventListener('click', function (e) { if (e.target.closest('[data-x]')) { shut(); return; } if (e.target.closest('[data-ok]')) { shut(); if (P.some(n160) || q.prices) done(P, sum160(it, P)); } });
+  live(); var f = o.querySelector('input:not(:disabled),[data-x]'); if (f) { f.focus({ preventScroll: true }); if (f.select) f.select(); } }
+
+/* ---- the paper: ABSTRACT OF QUOTATION (one item) · ABSTRACT OF CANVASS (several items) ---- */
+function aocName160(d) { return it160(d).length > 1 ? 'Abstract of canvass' : 'Abstract of quotation'; }
+function cert160(d, ABC) { var q = k62M(d, 'rfqs').values || {}, b = function (x) { return x ? esc(k60Date(x)) : '__________'; };
+  return ABC < 200000 ? 'This is to certify the quotations above are existing and the lowest prevailing rate in the market submitted by suppliers of known qualifications. The Approved Budget for the Contract (ABC) is below to Php 200,000.00, thus, posting requirement shall not be applicable under Rule No. IV - Section 34 - Small Value Procurement Guidelines of the IRR of RA 12009'
+    : 'This is to certify that the above requested items have been posted in PHILGEPS (<b>per IRR of RA 12009 | RuleNo. IV | Section 34</b>) from<br>' + b(q.posted) + ' to ' + b(q.closing) + ' and that the above quotations are existing and lowest prevailing in the market.'; }
+function sig160(d) { var pos = ((d.memo || {}).pos || []), sb = pos.filter(function (x) { return /sbac|secretariat/i.test((x.label || '') + ' ' + (x.title || '')); })[0] || {}, pu = d.coaSig && d.coaSig.name && /procurement/i.test(d.coaSig.title || '') ? d.coaSig : {};
+  var c = function (n, t) { return '<td><b>' + esc(String(n).toUpperCase()) + '</b><br>' + esc(t) + '<br>PRO NCR</td>'; };
+  return '<table class="sg160"><colgroup><col style="width:32%"><col style="width:40%"><col></colgroup><tr><td>Prepared by:</td><td>Recommended by:</td><td>Approved by:</td></tr><tr><td class="gap"></td><td></td><td></td></tr><tr>' + c(d.pr.Processor || '[Processor]', 'Procurement Unit') + c(pu.name || '[Head, Procurement Unit]', 'Head, Procurement Unit') + c(sb.name || '[Head, SBAC]', 'Head, SBAC') + '</tr></table>'; }
+function aoc160(d, R, n, ABC, day) { var it = it160(d), p = d.pr, ttl = esc(k64Title(d)), h = '', dt = esc(k60Date(day) || ''), rec = esc(k60Date(String(p.Date_Received || '').slice(0, 10)) || ''), cg = function (W) { var T = W.reduce(function (a, b) { return a + b; }, 0); return '<colgroup>' + W.map(function (w) { return '<col style="width:' + (w / T * 100).toFixed(2) + '%">'; }).join('') + '</colgroup>'; };
+  var rm = R.map(function (q, i) { return v8rmk(q, i, n, ABC); }), m = function (x) { return x ? v5pe(x) : '-'; };
+  if (it.length < 2) { var x = it[0] || { qty: '1', unit: 'Lot' }, off = String(p.Office || ''), hit = function (k) { return new RegExp(k, 'i').test(off) ? esc(x.qty) : ''; };
+    h = '<div class="v8aoq a160"><table class="m160 q160">' + cg([92, 112, 154, 144, 125, 129, 92, 128, 57, 64, 64, 65]) + '<tr><td colspan="2" class="nb"><b>Date Prepared:</b><br><b>' + dt + '</b></td><td colspan="10" class="nb"></td></tr><tr><td colspan="12" class="nb" style="font-size:1.3em;padding-bottom:.4em"><b>ABSTRACT OF QUOTATION</b></td></tr>' +
+      '<tr><td rowspan="2"><b>Qty</b></td><td rowspan="2"><b>Unit</b></td><td colspan="6" rowspan="2"><b>Item Description</b></td><td colspan="4"><b>Distribution</b></td></tr><tr>' + ['OVP', 'North', 'Central', 'South'].map(function (k) { return '<td class="s"><b>' + k + '</b></td>'; }).join('') + '</tr>' +
+      '<tr style="height:5em"><td><b>' + esc(x.qty || '1') + '</b></td><td><b>' + esc(x.unit || 'Lot') + '</b></td><td colspan="6"><b>' + ttl + '</b><br>(See attached duly Approved Technical Specifications and duly signed Annex B of the RFQ expressly stating deliverables and compliance)</td>' + ['OVP', 'North', 'Central', 'South'].map(function (k) { return '<td class="s"><b>' + hit(k) + '</b></td>'; }).join('') + '</tr>' +
+      '<tr><td colspan="12" class="l g">' + esc(p.PR_No) + ' NCR P | Dated: ' + rec + '</td></tr><tr><td colspan="2" class="top"><b>Name of SUPPLIERS</b></td><td colspan="2" class="top"><b>Address</b></td><td class="top"><b>Contact Number/s; Fax</b></td><td class="top"><b>Approved Budget for the Contract (Php)</b></td><td class="top"><b>Unit Cost</b></td><td class="top"><b>Quoted Price</b></td><td colspan="4" class="top"><b>Remarks</b></td></tr>' +
+      R.map(function (q, i) { var a = q.on ? n160(q.amount) : 0, u = a ? unit160(it, q) : 0, b = a && !i ? ['<b>', '</b>'] : ['', '']; return '<tr style="height:4.6em">' + [[2, q.name], [2, q.addr], [1, q.tel], [1, v5pe(ABC)], [1, a && !u ? '' : v5pe(u)], [1, v5pe(a)], [4, rm[i]]].map(function (c) { return '<td' + (c[0] > 1 ? ' colspan="' + c[0] + '"' : '') + '>' + b[0] + esc(c[1] || '') + b[1] + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '<tr><td colspan="12" class="ce">' + cert160(d, ABC) + '</td></tr></table>' + sig160(d) + '</div>';
+    return fit160(h); }
+  /* several items: a pair of columns per supplier, at most 5 suppliers a page */
+  var pages = [], K = Math.ceil(R.length / 5) || 1, per = Math.ceil(R.length / K) || 1; for (var i = 0; i < Math.max(1, R.length); i += per) pages.push(R.slice(i, i + per));
+  return pages.map(function (G, pi) { var g = G.length || 1, base = pi * per, W = [44, 52, g > 3 ? 190 : 240, 72, 88].concat([].concat.apply([], G.map(function () { return g > 3 ? [60, 78] : [72, 96]; }))), N = 5 + 2 * G.length, tot = it.reduce(function (s, x) { return s + qty160(x) * x.abc; }, 0), two = function (f) { return G.map(function (q, k) { return '<td colspan="2" class="bl ' + f(q, k)[0] + '">' + f(q, k)[1] + '</td>'; }).join(''); };
+    return fit160('<div class="v8aoq a160"><div class="dp160">Date Prepared:<br>' + dt + '</div><div class="tl160">ABSTRACT OF CANVASS</div><table class="m160">' + cg(W) +
+      '<thead><tr style="height:4em"><td colspan="5" class="sp">' + ttl + '</td>' + two(function (q) { return ['sp', esc(q.name)]; }) + '</tr><tr><td colspan="5">PR No: ' + esc(p.PR_No) + '-NCR-P | Date: ' + rec + (pages.length > 1 ? ' | Page ' + (pi + 1) + ' of ' + pages.length : '') + '</td>' + two(function (q) { return ['s', esc(q.addr || '')]; }) + '</tr>' +
+      '<tr><td rowspan="2" class="s"><b>Qty</b></td><td rowspan="2" class="s"><b>Unit</b></td><td rowspan="2" class="s"><b>Item</b></td><td colspan="2" class="s"><b>Approved Budget for the Contract</b></td>' + two(function (q) { return ['s', esc(q.tel || '')]; }) + '</tr><tr><td class="s"><b>Unit Cost</b></td><td class="s"><b>Total</b></td>' + G.map(function () { return '<td class="s bl"><b>Unit Cost</b></td><td class="s"><b>Total</b></td>'; }).join('') + '</tr></thead><tbody>' +
+      it.map(function (x, i) { return '<tr><td class="c">' + esc(x.qty) + '</td><td class="c">' + esc(x.unit) + '</td><td class="l">' + esc(x.desc) + '</td><td class="r">' + (x.abc ? v5pe(x.abc) : '') + '</td><td class="r">' + (x.abc ? v5pe(qty160(x) * x.abc) : '') + '</td>' + G.map(function (q) { var a = q.on && n160(q.amount), u = a && q.prices ? n160(q.prices[i]) : 0, no = !a || q.prices ? '-' : ''; return '<td class="r bl">' + (u ? v5pe(u) : no) + '</td><td class="r">' + (u ? v5pe(qty160(x) * u) : no) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      '<tr class="tt"><td colspan="3">TOTAL AMOUNT</td><td></td><td class="r">' + (tot ? v5pe(tot) : '') + '</td>' + G.map(function (q) { return '<td class="bl"></td><td class="r">' + m(q.on ? n160(q.amount) : 0) + '</td>'; }).join('') + '</tr>' +
+      '<tr><td colspan="5"><b>REMARKS</b></td>' + two(function (q, k) { return ['', esc(rm[base + k])]; }) + '</tr><tr><td colspan="' + N + '" class="ce">' + cert160(d, ABC) + '</td></tr></tbody></table>' + sig160(d) + '</div>'); }).join(''); }
+/* one page: the letters get smaller, never below 7 points; a longer list goes on to the next page */
+function fit160(h) { var b = document.createElement('div'); b.className = 'v90paper'; b.style.cssText = 'position:fixed;left:-20000px;top:0;width:1100px;visibility:hidden'; b.innerHTML = h; document.body.appendChild(b); var e = b.firstChild, k = 1, max = 186 * 96 / 25.4; e.style.zoom = 1;
+  try { while (k > .7 && e.offsetHeight > max) { k = Math.round((k - .03) * 100) / 100; e.style.setProperty('--f160', k); } } finally { b.remove(); } return k < 1 ? h.replace('class="v8aoq a160"', 'class="v8aoq a160" style="--f160:' + k + '"') : h; }
+
+/* the winner's unit costs go into the PO / JO */
+v5Facts = (function (orig) { return function (d, V) { try { if (V && !V.items && k64Tpl(d) === 'svp') { var ab = k62M(d, 'abstract').values || {}, id = V.supplier || ab.supplier, g = (JSON.parse((k62M(d, 'quotes').values || {}).got || '[]') || []).filter(function (q) { return q.id === id; })[0], it = it160(d);
+  if (g && g.prices && it.length && sum160(it, g.prices) === n160(V.amount || ab.amount)) V = Object.assign({}, V, { items: JSON.stringify(it.map(function (x, i) { return { qty: x.qty || '1', unit: x.unit, desc: x.desc, price: n160(g.prices[i]) ? String(n160(g.prices[i])) : '' }; })) }); } } catch (e) { console.log('po items', e); }
+  return orig.call(this, d, V); }; })(v5Facts);
+
+/* ---- Pre-Award Technical Verification: always on the milestone list ---- */
+function tv160(d) { var x = k62M(d, 'spaf'); return d && d.pr && d.tv160 && x.id && x.applicable === false ? d.tv160 : null; }
+function can160() { var R = (S.user && S.user.roles) || []; return ['Processor', 'Supervisor', 'Admin'].some(function (x) { return R.indexOf(x) >= 0; }); }
+v90eLateSpafOk = function (d) { var t = tv160(d || {}); return !!t && t.s === 'ok' && can160(); };
+function row160(d) { var t = tv160(d); if (!t) return ''; var ok = t.s === 'ok', da = k64Tpl(d) === 'da';
+  return '<div class="g157"><b>Optional</b><span>Nothing waits for it unless you start it</span></div><div class="jr todo o160" data-jk="m:spaf"><div class="jrm"><div class="jd">+</div><div class="jb"><b>' + esc(k62M(d, 'spaf').name) + '</b><small>' + (t.s === 'late' ? 'Not used' : 'Not needed so far') + '</small></div><div class="ja">' + (ok && can160() ? '<button type="button" class="btn sm" data-k160tv="1">Start ▶</button>' : '') + '</div></div><div class="jrr"><div class="jru">' +
+    esc(ok ? 'For when the end-user asks for a sample (SPAF) or a food tasting. Once you save it, the ' + (da ? 'PO / JO' : 'NOA and PO / JO') + ' waits for the result.' : t.t) + '</div></div></div>'; }
+jrTable = (function (orig) { return function (d, view, M) { var h = orig.apply(this, arguments); try { if (view === 'post') return h; var r = row160(d); if (!r) return h;
+  var now = M.some(function (s) { return s.state === 'now'; }), T = '<div class="jtbl v90hj">', i = now ? h.indexOf('<a href="#" class="jtog"') : h.indexOf(T) + T.length; if (i < 0 || (!now && h.indexOf(T) < 0)) i = h.lastIndexOf('</div>'); return h.slice(0, i) + r + h.slice(i); } catch (e) { console.log('optional step', e); return h; } }; })(jrTable);
+document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-k160tv]'); if (!b) return; e.preventDefault(); e.stopPropagation(); v90Spaf(S.det.assess); }, true);
+/* opened from a link or from My Work while it is not started yet */
+kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view], t = id === 'spaf' ? tv160(d || {}) : null; if (!t) return orig.apply(this, arguments); if (t.s === 'ok') return v90Spaf(d); ask({ tone: 'a', title: "You can't open this step now", sub: k62M(d, 'spaf').name, msg: esc(t.t), ok: 'OK', cancel: false }); }; })(kOpenStep);
+/* NOA and PO / JO reopened and a verification started: the verification comes first */
+kNext = (function (orig) { return function (d, view) { if (d && d.pr && view !== 'post') { var x = k62M(d, 'spaf'), a = k62M(d, k64Tpl(d) === 'da' ? 'contract' : 'award'); if (x.id && x.applicable && !x.done && a.flag && a.flag.s === 're' && !k62M(d, 'cancel').id) return { ms: x }; } return orig.apply(this, arguments); }; })(kNext);
+items157 = (function (orig) { return function (d, id) { var L = orig.apply(this, arguments); if (id === 'spaf') L.forEach(function (i) { if (i[0] === 'na' && i[3]) i[2] = 'It was optional, and it is already started. Record the result to finish it.'; }); return L; }; })(items157);
+</script><!--/v160-->
 <style id="textsize">
 .ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
 #lkBot .lkn:not(:empty){font-size:10px}
