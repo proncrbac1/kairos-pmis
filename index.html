@@ -10002,6 +10002,13 @@ function kSlipDyn(secs, d, v) {
   }
   var ap = M.awardPosting, j = at(/^FUNDING AND CONFORMITY/);
   if (j >= 0 && ap && ap.applicable) secs[j].rows.push({ t: 'PhilGEPS posting of award', c: [null, day('awardPosting', 'date'), null, null] });
+  if (tpl === 'dc' || tpl === 'lov') {   /* kSlipFund: same columns as the SVP funding table */
+    var line = function (x, cells) { var f = x.flag, na = f && f.s === 'na';
+      return { t: x.name + (f ? ' · ' + (na ? 'Not applicable' : f.s === 'later' ? 'Do later' : f.s === 're' ? 'Reopened' : 'Check again') + (f.why ? ': ' + f.why : '') : ''), c: na ? cells.map(function () { return null; }) : cells }; };
+    var fr = []; if (M.bur) fr.push(line(M.bur, [val('bur', 'bur'), day('bur', 'sent'), day('bur', 'signed'), day('bur', 'funded')]));
+    if (M.issue) fr.push(line(M.issue, [null, day('issue', 'issued'), day('issue', 'conformed'), null]));
+    var k = at(/^DELIVERY/); if (fr.length) secs.splice(k < 0 ? secs.length : k, 0, { title: 'FUNDING AND CONFORMITY', cols: ['BUR / CAF no.', 'Out to EU', 'Signed back', 'Funded back'], c0: 'Activity', note: '', rows: fr });
+  }
   var vs = M.vstore; if (vs && vs.done && !(M.realign && M.realign.applicable)) secs = secs.filter(function (s) { return !/^ITEMS NOT/.test(s.title); });
   var cx = M.cancel; if (cx && cx.applicable) secs.push({ title: 'CANCELLATION OF PROCUREMENT', cols: ['Prepared', 'Out to EU', 'Back'], c0: 'Activity', note: '', rows: [{ t: 'Notice of cancellation and PR papers', c: [day('cancel', 'prepared'), day('cancel', 'released'), ''] }] });
   return secs;
