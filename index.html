@@ -17249,7 +17249,7 @@ call = (function (orig) { return function (fn) {
 function k5Next(p) {
   var m = String(p.Mode || ''), steps =
     /SVP/.test(m) ? [['RFQ', 'sent to suppliers / PhilGEPS'], ['Canvass', 'quotations evaluated'], ['NOA and PO / JO', 'for approval'], ['BUR / CAF', 'prepared by your office']] :
-    /PS-DBM/.test(m) ? [['APR', 'prepared and sent to PS-DBM'], ['PS-DBM', 'confirms availability'], ['Delivery', 'by PS-DBM'], ['BUR / CAF', 'prepared by your office']] :
+    /PS-DBM/.test(m) ? [['PS-DBM', 'confirms availability'], ['APR', 'prepared and sent to PS-DBM'], ['BUR / CAF', 'prepared by your office'], ['Delivery', 'by PS-DBM']] :
     /Lease/.test(m) ? [['BAC', 'presented through the SBAC'], ['RFQ / canvass', 'venue offers evaluated'], ['NOA and contract', 'for approval'], ['BUR / CAF', 'prepared by your office']] :
     [['Evaluation', 'by the Procurement Unit'], ['Award', 'NOA and PO / JO'], ['Approval', 'by the approving authority'], ['BUR / CAF', 'prepared by your office']];
   return '<div class="sc">WHAT HAPPENS NEXT · ' + esc(p.Mode || '') + '</div><div class="k5nx">' + steps.map(function (s, i) { return '<div><b>' + (i + 1) + ' · ' + esc(s[0]) + '</b><small>' + esc(s[1]) + '</small></div>'; }).join('') + '</div>';
