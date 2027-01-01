@@ -18655,6 +18655,113 @@ body.mw-home #k59cards .k59c:not(.g){display:none}
 })();
 </script>
 <!--/v148mw-->
+<style id="v150dash">
+/* v150 Dashboard: number cards, then one section at a time; the list behind a card opens underneath */
+#dashView #dbBody{height:auto;flex:none;min-height:0;overflow:visible}
+#dashView .kpis button.kpi.on{box-shadow:0 0 0 2px var(--accent)!important}
+.dtb{background:var(--card);border-radius:8px;box-shadow:var(--shadow);margin-top:8px}
+.dtb-tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:0 6px}
+.dtb .dtb-tabs button{padding:8px 10px;color:var(--muted);background:none;border:0;border-bottom:2px solid transparent;font:inherit;cursor:pointer}
+.dtb .dtb-tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.dtb-sel{display:none}
+#dashView .dtb>.dpn{background:none!important;border:0!important;box-shadow:none!important;margin:0!important;border-radius:0}
+#dashView .dtb>.dpn[hidden]{display:none!important}
+#dashView .dtb>.dpn>h3{background:none!important;border:0!important;font-size:0!important;padding:0 0 4px!important;margin:0}
+#dashView .dtb>.dpn>h3>span{font-size:11px;font-weight:400;color:var(--muted)}
+#dashView:has(#dbDrawer:not(.hidden)) .dtb{display:none}
+#dashView #dbDrawer.dbov{position:static;background:none;margin-top:8px}
+#dashView #dbDrawer .dbdr{position:static;width:auto;max-width:none;border-radius:8px;box-shadow:var(--shadow);background:var(--card)}
+@media(max-width:800px){.dtb-tabs{display:none}.dtb-sel{display:block;width:calc(100% - 16px);margin:8px;height:36px;font-size:16px!important}}
+/* side menu folds to icons (computers) */
+#lkFold{display:none}
+@media(min-width:801px){
+ #lkTree{display:none!important}
+ #lkFold{display:flex;justify-content:flex-end;width:100%;padding:5px 8px;border:0;border-radius:6px;background:none;color:var(--muted);cursor:pointer}
+ #lkFold svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5}
+ body.v25.lk-mini #appView:not(.hidden){grid-template-columns:48px minmax(0,1fr)}
+ body.lk-mini #lkSide{padding:6px 4px;overflow-x:hidden}
+ body.lk-mini #lkFold{justify-content:center;padding:5px 0}
+ body.lk-mini #lkSide h2{font-size:0!important;height:1px;margin:6px 6px!important;background:var(--line)}
+ body.lk-mini #lkSide .klbl,body.lk-mini #lkSide .cnt,body.lk-mini #lkSide .kmc,body.lk-mini #lkSide .k55w,body.lk-mini #lkSide .k55none{display:none!important}
+ body.lk-mini #lkSide button.ktab,body.lk-mini #lkSide .kmenu button{font-size:0!important;justify-content:center!important;gap:0;padding:6px 0!important}
+ body.lk-mini #lkSide button:not(#lkFold)>span{display:none!important}
+}
+</style>
+<script>
+/* KAIROS v150: approved Dashboard mockup v147. Same numbers, lists and wording; only how they are laid out. */
+(function () {
+  var has = function (x) { return ((S.user && S.user.roles) || []).indexOf(x) >= 0; };
+  var leads = function () { return (has('Supervisor') || has('Admin')) && !has('Processor') && !has('RP') && !has('Post-procurement'); };
+
+  /* days at the current step count working days, as on My Work (turnaround between two dates is unchanged) */
+  dbDays = (function (orig) { return function (a, b) { if (b === undefined) return a ? wdaysSince(String(a)) : null; return orig(a, b); }; })(dbDays);
+
+  /* a Supervisor or Admin with no PRs of their own sees the unit, not an empty "Mine" */
+  dbMode = (function (orig) { return function () { var seg = $('dbSeg'); if (seg) seg.style.display = leads() ? 'none' : ''; return leads() ? 'unit' : orig(); }; })(dbMode);
+  start = (function (orig) { return function () { return orig.apply(this, arguments).then(function (x) {
+    try { S.db.who = null; if (S.user.seesAll && !has('Processor')) { S.scope = 'all'; $('aScope').value = 'all'; renderCounts(); if (S.view === 'assess') renderAssess(); } } catch (e) { console.log('v150 scope', e); }
+    return x; }); }; })(start);
+
+  /* ---------- one section at a time ---------- */
+  var ORDER = ['Waiting the longest', 'Where the ongoing PRs are now', 'Workload by processor', 'Received vs processed per month', 'Turnaround, median days', 'Processed by mode', 'Numbers issued', 'Coming deliveries', 'Numbers you issued', 'Your processed amount', 'This month', 'Reports you prepare'];
+  var ON_MY_WORK = ['Needs you now', 'Slips and pickups', 'Oldest waiting'];
+  var name = function (pn) { var t = pn.querySelector('h3').firstChild.textContent.trim(); return ORDER.filter(function (n) { return t.indexOf(n) === 0; })[0] || (/^Where the/.test(t) ? ORDER[1] : /^Numbers issued/.test(t) ? 'Numbers issued' : t); };
+  dbCollapsible = function () {
+    var body = $('dbBody'), panels = [].slice.call(body.querySelectorAll('.dpn'));
+    if (!panels.length) return;
+    panels.forEach(function (pn) {
+      if (!/^Numbers issued/.test(pn.querySelector('h3').textContent)) return;
+      var row = pn.querySelector('.numrow'), label = row && row.nextElementSibling; if (!label || !/^Processed by mode/.test(label.textContent)) return;
+      var q = document.createElement('div'); q.className = 'dpn'; q.innerHTML = '<h3>Processed by mode <span>' + esc(label.textContent.replace(/^Processed by mode · /, '')) + '</span></h3>';
+      while (label.nextSibling && !(label.nextSibling.classList && label.nextSibling.classList.contains('msnote'))) q.appendChild(label.nextSibling);
+      var note = pn.querySelector('.msnote'), wait = panels.filter(function (x) { return /^Waiting the longest/.test(x.querySelector('h3').textContent); })[0]; if (note && wait) wait.appendChild(note);
+      label.remove(); panels.push(q);
+    });
+    panels = panels.filter(function (p) { return ON_MY_WORK.indexOf(name(p)) < 0; }).sort(function (a, b) { return ORDER.indexOf(name(a)) - ORDER.indexOf(name(b)); });
+    [].forEach.call(body.querySelectorAll('.drow'), function (r) { r.remove(); });
+    [].forEach.call(body.querySelectorAll(':scope > .dpn'), function (r) { r.remove(); });
+    if (!panels.length) return;
+    var names = panels.map(name), box = document.createElement('div'); box.className = 'dtb';
+    if (names.indexOf(S.db.tab) < 0) S.db.tab = names[0];
+    box.innerHTML = '<div class="dtb-tabs" role="tablist">' + names.map(function (n) { return '<button type="button" role="tab" data-dtab="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div><select class="dtb-sel" aria-label="Section">' + names.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select>';
+    panels.forEach(function (p) { p.style.marginTop = ''; box.appendChild(p); });
+    var show = function (n) { S.db.tab = n; panels.forEach(function (p, i) { p.hidden = names[i] !== n; });
+      [].forEach.call(box.querySelectorAll('[data-dtab]'), function (b) { b.setAttribute('aria-selected', b.dataset.dtab === n); }); box.querySelector('select').value = n; };
+    box.addEventListener('click', function (e) { var b = e.target.closest('[data-dtab]'); if (b) show(b.dataset.dtab); });
+    box.querySelector('select').onchange = function () { show(this.value); };
+    body.appendChild(box); show(S.db.tab);
+  };
+
+  /* ---------- the PR list behind a card opens underneath the cards ---------- */
+  var dr = $('dbDrawer'); $('dbBody').parentNode.insertBefore(dr, $('dbBody').nextSibling); dr.querySelector('.dbdr').removeAttribute('aria-modal');
+  var shut = function () { dr.classList.add('hidden'); mark(); };
+  var mark = function () { [].forEach.call($('dbBody').querySelectorAll('.kpi[data-k]'), function (k) { k.classList.toggle('on', !dr.classList.contains('hidden') && k.dataset.k === S.db.cur); }); };
+  dbShow = (function (orig) { return function (key) { if (!dr.classList.contains('hidden') && S.db.cur === key) return shut(); orig(key); mark(); }; })(dbShow);
+  drawDash = (function (orig) { return function () { var r = orig.apply(this, arguments);
+    if (!dr.classList.contains('hidden')) { var L = S.db.lists[S.db.cur]; if (!L) shut(); else { $('dbDT').textContent = L.title + ' · ' + L.rows.length + ' PR' + (L.rows.length === 1 ? '' : 's'); $('dbDS').textContent = L.sub || ''; dbDrawList(); mark(); } }
+    return r; }; })(drawDash);
+  $('dbSeg').addEventListener('click', shut, true);
+  $('dbClose').addEventListener('click', mark);
+
+  /* ---------- side menu: fold to icons, remembered on this device ---------- */
+  var side = $('lkSide');
+  if (side) {
+    var fold = document.createElement('button'); fold.type = 'button'; fold.id = 'lkFold';
+    fold.innerHTML = '<svg viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 3.5h13v11h-13zM7 3.5v11"/></svg>';
+    side.insertBefore(fold, side.firstChild);
+    var titles = function () { [].forEach.call(side.querySelectorAll('button:not(#lkFold)'), function (b) { var t = [].filter.call(b.childNodes, function (n) { return n.nodeType === 3; }).map(function (n) { return n.textContent; }).join('').trim(); if (t && b.title !== t) b.title = t; }); };
+    var set = function (mini) { document.body.classList.toggle('lk-mini', mini); fold.title = (mini ? 'Open the menu' : 'Collapse the menu') + ' (Ctrl+B)'; fold.setAttribute('aria-label', fold.title); fold.setAttribute('aria-expanded', String(!mini)); titles(); };
+    var toggle = function () { var mini = !document.body.classList.contains('lk-mini'); try { localStorage.setItem('kairos-menu', mini ? 'mini' : 'full'); } catch (e) {} set(mini); window.dispatchEvent(new Event('resize')); };
+    fold.onclick = function (e) { e.stopPropagation(); toggle(); };
+    var wide = function () { if (window.innerWidth > 800) document.body.classList.remove('lk-notree'); };
+    window.addEventListener('resize', wide); wide();
+    document.addEventListener('keydown', function (e) { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && window.innerWidth > 800 && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); toggle(); } });
+    new MutationObserver(titles).observe(side, { childList: true, subtree: true });
+    var m0 = false; try { m0 = localStorage.getItem('kairos-menu') === 'mini'; } catch (e) {} set(m0);
+  }
+})();
+</script>
+<!--/v150dash-->
 <style id="textsize">
 .ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
 #lkBot .lkn:not(:empty){font-size:10px}
