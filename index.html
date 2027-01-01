@@ -926,20 +926,20 @@ function saveRfqBuilder(token, prNo, b, draft) {
    Outgoing papers to other offices go through the RP; the RP logs them back in. Serving the NOA, PO / JO and
    SNOD / SNOSS to suppliers is part of procurement, so those are not here. out / back = the milestone date
    fields the RP's release and receipt fill in. */
-var SB_ = { doc: 'Documents', to: 'SBAC', out: 'out', back: 'back' };
+var SB_ = { doc: 'Documents', to: 'SBAC', out: 'out', back: 'back', need: ['prepared'] };
 var TRAN = {
-  award: [{ doc: 'NOA and PO / JO', to: 'OVP', out: 'endorsed', back: 'approved' }],
-  bur: [{ doc: 'BUR / CAF', to: 'FMS', out: '', back: 'funded', after: 'signed' }],   // v90e: emailed to the end-user, hard copy back to PU, then one trip to FMS
-  endorse: [{ doc: 'Endorsement memo', to: 'End-user', out: 'enduser' }, { doc: 'Endorsement memo', to: 'Inspection committee', out: 'inspection' }],
+  award: [{ doc: 'NOA and PO / JO', to: 'OVP', out: 'endorsed', back: 'approved', need: ['sbac'] }],
+  bur: [{ doc: 'BUR / CAF', to: 'FMS', out: '', back: 'funded', after: 'signed', need: ['signed'] }],   // v90e: emailed to the end-user, hard copy back to PU, then one trip to FMS
+  endorse: [{ doc: 'Endorsement memo', to: 'End-user', out: 'enduser', back: 'back_', rt: 1, need: ['prepared'] }, { doc: 'Endorsement memo', to: 'Inspection committee', out: 'inspection', back: 'back_', rt: 1, need: ['prepared'] }],   // v153: the receiving copy comes back through the RP
   twg: [SB_], recommend: [SB_],
-  legal: [{ doc: 'Draft contract', to: 'Legal Office', out: 'out', back: 'back' }],
-  contract: [{ doc: 'PO / JO', to: 'OVP', out: 'endorsed', back: 'approved', after: 'sbac' }],
-  bacp: [SB_], noa: [{ doc: 'Notice of Award', to: 'BAC Chair (recommendation)', out: 'out', back: 'back' }], ovp: [{ doc: 'PO / JO and NTP', to: 'OVP', out: 'out', back: 'back' }],
+  legal: [{ doc: 'Draft contract', to: 'Legal Office', out: 'out', back: 'back', need: ['prepared'] }],
+  contract: [{ doc: 'PO / JO', to: 'OVP', out: 'endorsed', back: 'approved', after: 'sbac', need: ['sbac'] }],
+  bacp: [SB_], noa: [{ doc: 'Notice of Award', to: 'BAC Chair (recommendation)', out: 'out', back: 'back', need: ['prepared'] }], ovp: [{ doc: 'PO / JO and NTP', to: 'OVP', out: 'out', back: 'back' }],
   perfection: [{ doc: 'Contract', to: 'HOPE', out: 'hope', back: 'approved' }],
-  ntp: [{ doc: 'NTP', to: 'OVP', out: 'forwarded', back: 'back' }],
-  aprapp: [{ doc: 'APR', to: 'Approving office', out: 'out', back: 'back' }],
-  coatx: [{ doc: 'Procurement documents', to: 'COA', out: 'date' }],
-  impl: [{ doc: 'Endorsement for implementation and payment', to: 'PSMU or end-user', out: 'date' }],
+  ntp: [{ doc: 'NTP', to: 'OVP', out: 'forwarded', back: 'back', need: ['prepared'] }],
+  aprapp: [{ doc: 'APR', to: 'Approving office', out: 'out', back: 'back', need: [], prev: 'apr' }],
+  coatx: [{ doc: 'Procurement documents', to: 'COA', out: 'date', back: 'back_', rt: 1, need: ['prepared', 'signed'] }],
+  impl: [{ doc: 'Endorsement for implementation and payment', to: 'PSMU or end-user', out: 'date', back: 'back_', rt: 1, need: ['to', 'mdate'] }],
   spaf: [{ doc: 'Signed SPAF and endorsement letter', to: 'End-user', out: 'released', back: 'returned' },
          { doc: 'Notice of cancellation and PR papers', to: 'End-user', out: '' }]   // v90g: idx 1 only when the end-user cancels
 };
@@ -985,7 +985,7 @@ function custodyOf_(r) {
 function setCustody_(prNo) { var r = findPR_(prNo); if (r) putRow_(TAB.reg, r._row, { Custody: custodyOf_(r) }); }
 function msValues_(prNo, stepId) { var m = msRows_(prNo)[stepId]; return m ? jsonOf_(m.Data) : {}; }
 function putMsDate_(r, stepId, key, date, u, at) {                       // the RP's release / receipt fills the milestone date
-  if (!key) return;
+  if (!key || key === 'back_') return;
   if (stepId === 'spaf') { spafDate_(r, key, date, u, at); return; }
   var v = msValues_(r.PR_No, stepId); v[key] = date;
   ROUTE_WRITE_ = true; try { putMilestone_(r, stepId, v, u, at); } finally { ROUTE_WRITE_ = false; }
@@ -997,6 +997,7 @@ function handToRP(token, prNo, stepId, idx, note) {
     var T = (TRAN[stepId] || [])[Number(idx)]; if (!T) throw new Error('These papers do not go through the RP.');
     var post = stepId === 'coatx' || stepId === 'impl', u = post ? authPost_(token) : authProc_(token, r);
     if (trOf_(prNo).some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === Number(idx) && t.State !== 'done'; })) throw new Error(T.doc + ' is already with the RP or out.');
+    routeReady_(r, stepId, idx);
     var at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     addRow_(TAB.tr, { Id: newToken_().slice(0, 10), PR_No: prNo, Step_Id: stepId, Idx: String(idx), Document: T.doc, To_Office: T.to, Handed_By: u.name, Handed_At: at, State: 'rp', Note: note });
@@ -1043,8 +1044,8 @@ function relOne_(u, id, date, releasedTo, note) {
     date = String(date || today_()).slice(0, 10); okDate_(date, 'Date released');
     var T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-    putRow_(TAB.tr, t._row, { Released_At: date, Released_To: String(releasedTo || '').trim().slice(0, 120), Released_By: u.name, State: T.back ? 'out' : 'done', Rel_Note: note });
     if (T.out) putMsDate_(r, t.Step_Id, T.out, date, u, at);
+    putRow_(TAB.tr, t._row, { Released_At: date, Released_To: String(releasedTo || '').trim().slice(0, 120), Released_By: u.name, State: T.back ? 'out' : 'done', Rel_Note: note });
     log_(u.name, t.PR_No, 'Released by RP', t.Document + ' to ' + t.To_Office + (releasedTo ? ' (' + releasedTo + ')' : '') + (note ? ' · Remark: ' + note : ''));
     refreshNext_(findPR_(t.PR_No), at, { Updated_By: u.name, Updated_At: at });
     setCustody_(t.PR_No);
@@ -1067,8 +1068,9 @@ function backOne_(u, id, date, note, correction) {
     var T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     if (correction && !note) throw new Error('Write the reason it was returned for correction.');
-    putRow_(TAB.tr, t._row, { Back_At: date, Back_By: u.name, State: 'done', Back_To: t.Handed_By, Picked_At: '', Picked_By: '', Picked_How: '', Back_Note: note, Back_Kind: correction ? 'correction' : '' });
+    if (date < String(t.Released_At || '').slice(0, 10)) throw new Error('The papers cannot be back before they were released (' + String(t.Released_At).slice(0, 10) + ').');
     if (T.back && !correction) putMsDate_(r, t.Step_Id, T.back, date, u, at);   // v90b: a return for correction does not fill the approval date
+    putRow_(TAB.tr, t._row, { Back_At: date, Back_By: u.name, State: 'done', Back_To: t.Handed_By, Picked_At: '', Picked_By: '', Picked_How: '', Back_Note: note, Back_Kind: correction ? 'correction' : '' });
     log_(u.name, t.PR_No, correction ? 'Returned for correction' : 'Received back by RP', t.Document + ' from ' + t.To_Office + ' · for ' + t.Handed_By + (note ? (correction ? ' · Reason: ' : ' · Remark: ') + note : ''));
     refreshNext_(findPR_(t.PR_No), at, { Updated_By: u.name, Updated_At: at });
     setCustody_(t.PR_No);
@@ -2016,6 +2018,7 @@ var FS = {
   RFQ: 'control|RFQ no.|auto;prepared|Date prepared|date;sent|Date published / sent|date;deadline|Closing / deadline|date',
   POST: 'control|PhilGEPS posting no.|auto;posted|Date posted|date;publish|Date published (available to suppliers)|date;deadline|Closing|date',
   ONE: 'date|Date completed|date',
+  PGAWARD: 'date|Date award posted on PhilGEPS|date;pgref|PhilGEPS award reference no.|text+',   // v153: "+" = asked since v153; PRs already finished keep their finished state
   SPAFS: 'outcome|Result|text',
   ELIG: 'date|Date completed|date;lack|Lacking documents|text?;eresult|Result of the evaluation|text?',
   QUOTES: 'date|Date quotations evaluated|date;got|Quotations received from|quotes?;count|Number of quotations received|num;notes|Canvass notes|text?;cresult|Result of the canvass|text?',
@@ -2028,11 +2031,11 @@ var FS = {
   CONFORM: 'issued|Date PO / JO issued to supplier|date;conformed|Date conformed by supplier|date',
   AWARD: 'supplier|Awarded supplier|supplier;amount|Amount awarded|money;kind|PO or JO|select:PO (goods)~JO (services);control|NOA no.|auto;control2|PO / JO no.|auto;prepared|Date prepared (NOA and PO / JO)|date;sbac|Date PO / JO signed by the SBAC Head|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date;term|Contract term (for the reports)|term;vat|Supplier VAT status|select:VAT-registered~Non-VAT?;sal|Salutation|text?;items|PO / JO items|text?;poPrepared|PO / JO date prepared|text?;addressee|NOA addressed to|text?;position|Position of the addressee|text?;place|Place of delivery|text?;payterm|Payment term|text?',
   ISSUE: 'issued|Date NOA and PO / JO emailed to supplier|date;ack|Date supplier acknowledged receipt|date?;conformed|Date conformed by supplier|date;pgdate|Date award posted on PhilGEPS|date?;pgref|PhilGEPS award reference no.|text?;fund|Funding document|select:CAF~BUR?;signedScan|Signed copies (scan)|text?;signedUrl|Signed copies link|text?',
-  SNOD: 'form|Notice|select:SNOD (goods)~SNOSS (services);svc|Type of service|select:Catering~Office equipment repair~Motor vehicle repair~Other services|form=SNOSS;control|SNOD / SNOSS no.|auto;prepared|Date prepared|date?;issued|Date sent to supplier|date;received|Date hard copy received from supplier|date?;intended|Intended delivery / service date|date;place|Delivery location / venue (for the memos)|text?;slot|Time slot|select:Morning (8:00 AM to 12:00 NN)~Afternoon (1:00 to 5:00 PM)?;contact|Contact person|text?;note|Note to the supplier|text?',
-  ENDORSE: 'prepared|Date memos prepared|date?;enduser|Date endorsed to end-user|date;inspection|Date endorsed to inspection committee|date',
+  SNOD: 'form|Notice|select:SNOD (goods)~SNOSS (services);svc|Type of service|select:Catering~Office equipment repair~Motor vehicle repair~Other services|form=SNOSS;control|SNOD / SNOSS no.|auto;prepared|Date prepared|date+;issued|Date sent to supplier|date;received|Date hard copy received from supplier|date?;intended|Intended delivery / service date|date;place|Delivery location / venue (for the memos)|text?;slot|Time slot|select:Morning (8:00 AM to 12:00 NN)~Afternoon (1:00 to 5:00 PM)?;contact|Contact person|text?;note|Note to the supplier|text?',
+  ENDORSE: 'prepared|Date memos prepared|date+;enduser|Date endorsed to end-user|date;inspection|Date endorsed to inspection committee|date',
   FILECOPY: 'attached|Transaction history attached to the file|select:Yes?;date|Date filed|date;loc|File location|text?',
-  COATX: 'prepared|Date the letter was prepared|date?;signed|Date signed by the signatory|date?;date|Date out to COA|date;rcvd|Received by (COA)|text?',
-  IMPL: 'to|Endorsed to|select:PSMU (supplies and equipment)~End-user (services);mdate|Memo date|date?;date|Date endorsed|date;rcvdBy|Received by|text?',
+  COATX: 'prepared|Date the letter was prepared|date+;signed|Date signed by the signatory|date+;date|Date out to COA|date;rcvd|Received by (COA)|text+',
+  IMPL: 'to|Endorsed to|select:PSMU (supplies and equipment)~End-user (services);mdate|Memo date|date+;date|Date endorsed|date;rcvdBy|Received by|text+',
   TURN: 'coa|Date transmitted to COA|date;enduser|Date endorsed to end-user for implementation and payment|date',
   SBAC: 'out|Date endorsed to SBAC|date;back|Date returned to PU|date',
   CONTRACT: 'prepared|Date prepared|date;issued|Date issued|date;conformed|Date conformed|date;term|Contract term (for the reports)|term',
@@ -2081,7 +2084,8 @@ var MS = {
         ['spaf', 'Pre-Award Technical Verification', 'Procurement', FS.SPAFS, { cond: 'spaf' }],
         ['award', 'NOA and PO / JO', 'Award and contract', FS.AWARD + ';cls|Classification|select:Goods~Services?', { series: 'NOA+POJO', copy: { from: 'abstract', map: { supplier: 'supplier', amount: 'amount' } }, note: 'Prepared together, routed to OVP together, returned together.' }],
         ['bur', 'Approved NOA and PO / JO to the end-user (BUR / CAF)', 'Award and contract', FS.FUNDEU],
-        ['issue', 'NOA and PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE]].concat(TAILS),
+        ['issue', 'NOA and PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE],
+        ['awardPosting', 'PhilGEPS posting of award', 'Award and contract', FS.PGAWARD, { cond: 'pgaward' }]].concat(TAILS),
   da: [['price', 'Request for Price Validation', 'Procurement', FS.RPV2, { series: 'RPV' }],
        ['eligibility', 'Receipt and evaluation', 'Procurement', FS.DAREV],
        ['contract', 'Contract', 'Contract', FS.DACON, { series: 'POJO', copy: { from: 'price', map: { supplier: 'supplier' } }, note: 'No NOA for Direct Acquisition.' }],
@@ -2097,7 +2101,7 @@ var MS = {
        ['ntp', 'Notice to Proceed', 'Contract', FS.NTP2, { series: 'NTP' }],
        ['bur', 'PO / JO to the end-user (BUR / CAF)', 'Contract', FS.FUNDEU],
        ['issue', 'Issued to supplier and conformed', 'Contract', FS.ISSUE],
-       ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.ONE]].concat(TAILS),
+       ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.PGAWARD]].concat(TAILS),
   lov: [['bacp', 'BAC presentation', 'Procurement', FS.BACP],
         ['rfql', 'Request for Quotation (at least 3 venues)', 'Procurement', FS.RFQL, { series: 'RFQ' }],
         ['lrev', 'Receipt and evaluation', 'Procurement', FS.LREV],
@@ -2109,7 +2113,7 @@ var MS = {
         ['ntp', 'Notice to Proceed', 'Contract', FS.NTP2, { series: 'NTP' }],
         ['bur', 'JO to the end-user (BUR / CAF)', 'Contract', FS.FUNDEU],
         ['issue', 'Issued to supplier and conformed', 'Contract', FS.ISSUE],
-        ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.ONE]].concat(TAILS),
+        ['awardPosting', 'PhilGEPS posting of award', 'Contract', FS.PGAWARD]].concat(TAILS),
   dbm: [['vstore', 'Check availability in the PhilGEPS Virtual Store', 'Procurement', FS.VSTORE, { note: 'Only the available items continue on this PR. Items not available are returned to the end-user (RTS) for realignment to SVP.' }],
         ['apr', 'APR prepared (available items only)', 'Procurement', FS.APR, { series: 'APR', cond: 'avail' }],
         ['aprapp', 'APR routed for approval', 'Procurement', FS.APRAPP, { cond: 'avail' }],
@@ -2126,10 +2130,11 @@ var DOCMAP = { RFQ: { control: 'Doc_No', prepared: 'Date1', sent: 'Date2', deadl
 
 function parseFields_(spec) {
   return spec.split(';').map(function (f) { var a = f.split('|'); var t = a[2] || 'text', opts = [], opt = false;
+    var added = false; if (/\+$/.test(t)) { added = true; t = t.slice(0, -1); }   // v153
     if (/\?$/.test(t)) { opt = true; t = t.slice(0, -1); }                 // "text?" = optional (v21)
     if (t.indexOf('select:') === 0) { opts = t.slice(7).split('~'); t = 'select'; }
     var o = { key: a[0], label: a[1], type: t, options: opts };
-    if (opt) o.opt = true;
+    if (opt) o.opt = true; if (added) o.added = true;
     if (a[3]) { var w = a[3].split('='); o.when = { key: w[0], re: w[1] }; }   // "form=SNOSS": shown only when form starts with SNOSS
     return o; });
 }
@@ -2194,8 +2199,8 @@ function msRows_(prNo) {
 function jsonOf_(t) { try { return t ? JSON.parse(t) : {}; } catch (e) { return {}; } }
 /* A milestone is done when every field it asks for has a value (worked-out and link fields don't count). */
 function optional_(f) { return f.type === 'calc' || f.type === 'prlink' || f.type === 'term' || !!f.opt; }
-function isDone_(st, v) {
-  return st.fields.every(function (f) { return optional_(f) || !fieldOn_(f, v) || (v[f.key] !== undefined && String(v[f.key]).trim() !== ''); });
+function isDone_(st, v, prior) {
+  return st.fields.every(function (f) { return optional_(f) || !fieldOn_(f, v) || (f.added && prior) || (v[f.key] !== undefined && String(v[f.key]).trim() !== ''); });
 }
 /* Full milestone picture of one PR: values, numbers, done, applicable. */
 /* SVP PRs recorded before v11 have separate NOA, PO / JO and conformity rows: read them as the combined milestones. */
@@ -2222,6 +2227,8 @@ function v21Legacy_(rows) {
   if (rows.coa) { var c = jsonOf_(rows.coa.Data);
     if (!rows.coatx && c.coa) rows.coatx = mk(rows.coa, 'coatx', { date: c.coa });
     if (!rows.filecopy && c.file) rows.filecopy = mk(rows.coa, 'filecopy', { date: c.file }); }
+  /* v153: an SVP / DC / LOV award posting typed in the "issued" step before it became its own milestone */
+  if (!rows.awardPosting && rows.issue) { var iv = jsonOf_(rows.issue.Data); if (iv.pgdate) rows.awardPosting = mk(rows.issue, 'awardPosting', { date: iv.pgdate, pgref: iv.pgref || '' }); }
   return rows;
 }
 function msState_(r) {
@@ -2243,13 +2250,15 @@ function msState_(r) {
     }
     var applicable = true;
     if (st.cond === 'pg') applicable = !!(docs.PHILGEPS && docs.PHILGEPS.Applicable === 'Yes');
+    if (st.cond === 'pgaward') applicable = Number(String(r.ABC || '').replace(/,/g, '')) >= PG_AWARD_ABC_ && (!!rows.awardPosting || !r.Processed_At);   // v153: PRs already past it are not reopened
     if (st.cond === 'avail') applicable = !rows.vstore || isNaN(avail) || avail > 0;
     if (st.cond === 'realign') applicable = !!rows.vstore && !isNaN(avail) && avail < items;
     if (st.cond === 'spaf') { var spd = rows.spaf ? jsonOf_(rows.spaf.Data) : null; applicable = !!spd && spd.stage !== 'post'; if (spd) { v = { outcome: spd.closed ? (spd.outcome || 'Closed') : '' }; docNo = rows.spaf.Doc_No || ''; startedAt = rows.spaf.Started_At; doneAt = rows.spaf.Done_At; } }
     if (st.id === 'vstore' || st.id === 'apr' || st.id === 'realign') {
       if (rows.vstore && !isNaN(avail)) { v.notavail = String(Math.max(0, items - avail)); v.covered = avail + ' of ' + items; v.count = String(Math.max(0, items - avail)); }
     }
-    var done = applicable && isDone_(st, v) && legsDone_(TRR, st.id);
+    var prior = priorDone_(row) || (!!row && !!r.Processed_At && (st.lane || 'proc') === 'proc');
+    var done = applicable && isDone_(st, v, prior) && legsDone_(TRR, st.id, prior);
     if (done && !doneAt && st.doc) doneAt = startedAt;
     return { id: st.id, name: st.name, stage: st.stage, fields: st.fields, doc: st.doc, series: st.series, copy: st.copy, note: st.note, tag: st.tag, lane: st.lane || 'proc',
              values: v, docNo: docNo, docNo2: v.control2 || '', applicable: applicable, done: done, startedAt: startedAt, doneAt: doneAt };
@@ -2415,7 +2424,8 @@ function putMilestone_(r, stepId, values, u, at) {
   var tpl = templateOf_(r.Mode), st = msListFor_(r).filter(function (x) { return x.id === stepId; })[0];
   if (!st) throw new Error('This milestone is not part of the ' + r.Mode + ' process.');
   values = values || {};
-  var clean = {}, lastDate = '', lastLabel = '', prevD = jsonOf_((msRows_(r.PR_No)[stepId] || {}).Data), tdy = today_();
+  var clean = {}, lastDate = '', lastLabel = '', rowsP = msRows_(r.PR_No), prevD, tdy = today_();
+  if (tpl === 'svp') svpLegacy_(rowsP); v21Legacy_(rowsP); prevD = jsonOf_((rowsP[stepId] || {}).Data);   // v153: older kinds of records keep their routing dates too
   (!ROUTE_WRITE_ && ROUTED_.indexOf(stepId) >= 0 ? (TRAN[stepId] || []) : []).forEach(function (T) { [T.out, T.back].forEach(function (k) { if (k) values[k] = prevD[k] || ''; }); });   // v131b: only the routing fills these
   var trS = tab_(TAB.tr) ? (byPr_(TAB.tr)[r.PR_No] || []) : []; (TRAN[stepId] || []).forEach(function (T, i) { if (!trS.some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; })) return; [T.out, T.back].forEach(function (k) { if (k && (values[k] === undefined || values[k] === '') && prevD[k]) values[k] = prevD[k]; }); });
   st.fields.forEach(function (f) {
@@ -2426,6 +2436,7 @@ function putMilestone_(r, stepId, values, u, at) {
     if (f.type === 'date' && v) {
       okDate_(v, f.label);
       if (v > tdy && FUTURE_OK_.indexOf(f.key) < 0 && v !== String(prevD[f.key] || '')) throw new Error(st.name + ': "' + f.label + '" cannot be a future date (today is ' + tdy + ').');
+      if (stepId === 'endorse' && f.key === 'inspection') { lastDate = clean.prepared || ''; lastLabel = 'Date memos prepared'; }   // v153: two separate trips, any order
       if (lastDate && v < lastDate) throw new Error(st.name + ': "' + f.label + '" cannot be before "' + lastLabel + '".');
       lastDate = v; lastLabel = f.label;
     }
@@ -2511,7 +2522,7 @@ function putMilestone_(r, stepId, values, u, at) {
     var probe = msState_(r);                                          // done flag for this row after the change
     var v2 = Object.assign({}, clean); if (docNo) v2.control = docNo; if (docNo2) v2.control2 = docNo2;
     if (stepId === 'vstore' || stepId === 'apr' || stepId === 'realign') { var pv = probe.filter(function (x) { return x.id === stepId; })[0]; if (pv) ['notavail', 'covered', 'count'].forEach(function (k) { if (pv.values[k] !== undefined && v2[k] === undefined) v2[k] = pv.values[k]; }); if (stepId === 'vstore' && clean.items && clean.avail) { v2.notavail = String(Number(clean.items) - Number(clean.avail)); } }
-    var isDone = isDone_(st, v2);
+    var prior = priorDone_(rowsP[stepId]), isDone = isDone_(st, v2, prior) && (prior || ROUTED_.indexOf(stepId) < 0 || TRAN[stepId].every(function (T, i) { return trS.some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; }); }));   // v153: typed dates alone never finish a routed step
     rec2.Done = isDone ? 'Yes' : 'No';
     rec2.Done_At = isDone ? (row && row.Done === 'Yes' ? row.Done_At : at) : '';
     if (row && row._row) putRow_(TAB.ms, row._row, rec2); else { if (row && row.Started_At) rec2.Started_At = row.Started_At; addRow_(TAB.ms, rec2); }
@@ -2547,8 +2558,7 @@ function saveMilestone(token, prNo, stepId, values) {
     }
     if (r.Status !== ST.PROC && r.Status !== ST.DONE) throw new Error('Milestones are recorded after the routing slip is printed (status: ' + r.Status + ').');
     if (st0 && st0.lane !== 'proc' && !r.Processed_At) throw new Error((post ? 'Post-procurement' : 'Delivery') + ' starts once the PO / JO or contract is conformed.');
-    if (post) { var jt0 = jturnOf_(prNo); if (jt0 && !jt0.receivedAt) throw new Error('Receive the turnover from the processor first.'); }
-    try { pickUp_(prNo, u, 'saved ' + (st0 ? st0.name : stepId)); } catch (e) {}   // v61: only after the checks pass
+    if (post) turnoverIn_(r);   // v153: saving no longer counts as receiving papers; that is "Received from RP" only
     var withSup = stepId === 'rfq' && needsRfqSup_(templateOf_(r.Mode)) && values && Array.isArray(values.rfqSup);
     if (withSup && values.rfqSup.filter(function (x) { return x && x.id; }).length < 3) throw new Error('Add at least 3 suppliers sent the RFQ.');
     if (withSup) checkRfqSup_(values.rfqSup);
@@ -2581,7 +2591,6 @@ function saveSteps(token, prNo, list) {
       log_(u.name, prNo, 'Procurement started', 'first milestone saved'); r = findPR_(prNo);
     }
     if (r.Status !== ST.PROC && r.Status !== ST.DONE) throw new Error('Milestones are recorded after the routing slip is printed (status: ' + r.Status + ').');
-    try { pickUp_(prNo, u, 'saved ' + L.filter(function (x) { return x.id === list[0][0]; })[0].name); } catch (e) {}
     var at = now_();
     list.forEach(function (it) { var res = putMilestone_(findPR_(prNo), it[0], it[1] || {}, u, at); log_(u.name, prNo, res.step.name, res.summary || 'Saved'); });
     return full_(refreshNext_(findPR_(prNo), at, { Updated_By: u.name, Updated_At: at }));
@@ -4228,8 +4237,11 @@ function fixTrDate(token, id, kind, date) {
     if (kind === 'rel') { if (!t.Released_At) throw new Error('These papers were not released yet.'); col = 'Released_At'; old = t.Released_At; mkey = T.out; }
     else if (kind === 'back') { if (!t.Back_At) throw new Error('These papers are not back yet.'); col = 'Back_At'; old = t.Back_At; mkey = T.back; }
     else throw new Error('Only the release date or the date received back can be fixed.');
+    if (date > today_()) throw new Error('The date cannot be in the future.');
+    if (kind === 'rel' && t.Back_At && date > String(t.Back_At).slice(0, 10)) throw new Error('The release date cannot be after the papers came back (' + String(t.Back_At).slice(0, 10) + ').');
+    if (kind === 'back' && date < String(t.Released_At || '').slice(0, 10)) throw new Error('The papers cannot be back before they were released (' + String(t.Released_At).slice(0, 10) + ').');
+    if (mkey && !(kind === 'back' && t.Back_Kind === 'correction')) putMsDate_(r, t.Step_Id, mkey, date, u, at);
     var o = {}; o[col] = date; putRow_(TAB.tr, t._row, o);
-    if (mkey) putMsDate_(r, t.Step_Id, mkey, date, u, at);
     log_(u.name, t.PR_No, 'Routing date fixed', t.Document + ' · ' + (kind === 'rel' ? 'released to ' : 'back from ') + t.To_Office + ': ' + String(old).slice(0, 10) + ' → ' + date);
     refreshNext_(findPR_(t.PR_No), at, { Updated_By: u.name, Updated_At: at });
     return full_(findPR_(t.PR_No));
@@ -4259,13 +4271,16 @@ function getBell(token) {
 function bellSeen(token) { var u = auth_(token); PropertiesService.getScriptProperties().setProperty('bell:' + String(u.name).toLowerCase(), now_()); return true; }
 
 /* v90c: every leg of a routed step: back legs need "Received by" (picked up); one-way legs need the release. No rows = legacy. */
-function legsDone_(TRR, stepId) {
+/* v153: no rows is accepted only for a step that was already finished (prior). Papers released under the old one-way rule stay done. */
+function legsDone_(TRR, stepId, prior) {
   var L = TRAN[stepId]; if (!L || !L.length) return true;
+  var mine = (TRR || []).filter(function (t) { return t.Step_Id === stepId; });
+  if (!mine.length) return stepId === 'spaf' || !!prior;
   return L.every(function (T, i) {
-    var rows = (TRR || []).filter(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; });
-    if (!rows.length) return true;
+    var rows = mine.filter(function (t) { return Number(t.Idx) === i; });
+    if (!rows.length) return stepId === 'spaf';
     var last = rows.slice().sort(function (a, b) { return String(a.Handed_At || '').localeCompare(String(b.Handed_At || '')); }).pop();
-    if (!T.back) return !!last.Released_At;
+    if (!T.back || (T.rt && last.State === 'done' && !last.Back_At)) return !!last.Released_At;
     return last.State === 'done' && !!last.Picked_At && last.Back_Kind !== 'correction';
   });
 }
@@ -4354,6 +4369,7 @@ function saveSpaf(token, prNo, rec, note) {
       if (c.requested && c.received && c.received < c.requested) throw new Error('Attempt ' + (i + 1) + ': the signed SPAF cannot be received before it was sent.');
       if (c.received && c.euEmailed && c.euEmailed < c.received) throw new Error('Attempt ' + (i + 1) + ': the copy cannot be emailed to the end-user before the signed SPAF was received.');
       SK.forEach(function (k) { if (o && o[k] !== undefined) c[k] = o[k]; else delete c[k]; });
+      if (!o) c.v2 = true; else if (o.v2) c.v2 = true;   // v153: the routed way, always
       if (o && (o.decided || old.closed)) { c.result = o.result || ''; c.decision = o.decision || ''; }
       if (!c.round) c.round = round;
       if (!c.no) { var pv = cycles[i - 1]; c.no = pv && pv.no && pv.supplier === c.supplier && (Number(pv.round) || 1) === (Number(c.round) || 1) ? pv.no : (i === 0 && m && m.Doc_No ? m.Doc_No : takeSeries_('SPAF', String(c.requested || tdy).slice(2, 4), SERIES.SPAF)); }
@@ -4440,7 +4456,27 @@ function sendRpvEmail(token, prNo, m) {
   return { to: to, name: s.name, at: now_(), files: att.length };
 }
 
-var ROUTED_ = ['bacp', 'twg', 'noa', 'recommend', 'legal', 'contract', 'ntp', 'award', 'bur'];
+/* v153: EVERY milestone whose papers go through the RP. Its routing dates are filled by the routing only (spaf has its own record, saveSpaf). */
+var ROUTED_ = Object.keys(TRAN).filter(function (k) { return k !== 'spaf'; });
+var PG_AWARD_ABC_ = 200000;   // v153: SVP posts the award on PhilGEPS at this ABC and above; DC and LOV always; DA never
+/* finished before (saved as done, or an older kind of record): it stays finished */
+function priorDone_(row) { return !!row && (row.Done === 'Yes' || !!row.legacy); }
+/* may this PR's papers of this step go out now? */
+function routeReady_(r, stepId, idx) {
+  var T = (TRAN[stepId] || [])[Number(idx)], L = msState_(r), x = L.filter(function (y) { return y.id === stepId; })[0];
+  if ([ST.PROC, ST.DONE].indexOf(r.Status) < 0) throw new Error('Papers are routed while the PR is in process (status: ' + r.Status + ').');
+  if (!x || !x.applicable) throw new Error('This milestone is not part of the ' + r.Mode + ' process.');
+  if (stepId === 'spaf') { if (Number(idx) !== 0) throw new Error('This trip starts when the cancellation is saved.'); var c = (msValues_(r.PR_No, 'spaf').cycles || []).slice(-1)[0] || {};
+    if (c.v2 ? !c.elNo : !c.received) throw new Error('Save the signed SPAF and the endorsement letter first.'); return; }
+  if (x.lane !== 'proc' && !r.Processed_At) throw new Error((x.lane === 'post' ? 'Post-procurement' : 'Delivery') + ' starts once the PO / JO or contract is conformed.');
+  if (x.lane === 'post') turnoverIn_(r);
+  if (T.prev) { var pv = L.filter(function (y) { return y.id === T.prev; })[0]; if (pv && pv.applicable && !pv.done) throw new Error('Finish "' + pv.name + '" first, then route the papers.'); }
+  if (x.done && !(trOf_(r.PR_No)).some(function (t) { return t.Step_Id === stepId; })) throw new Error('"' + x.name + '" was already finished before its routing was recorded. There is nothing to route.');
+  var miss = (T.need || []).filter(function (k) { return String(x.values[k] || '').trim() === ''; }).map(function (k) { var f = x.fields.filter(function (z) { return z.key === k; })[0]; return f ? f.label : k; });
+  if (miss.length) throw new Error('Save this first, then route the papers: ' + miss.join(', ') + '.');
+}
+/* post-procurement starts only after the turnover is received (PRs processed before the turnover step existed keep the old way) */
+function turnoverIn_(r) { var j = jturnOf_(r.PR_No); if (j ? !j.receivedAt : String(r.Processed_At || '').slice(0, 10) >= '2026-12-20') throw new Error('Receive the turnover from the processor first.'); }
 var ROUTE_WRITE_ = false;
 
 /* v133: Lease of Venue · RFQ round 2 from Receipt and evaluation. Round 1 (RFQ and evaluation) is kept; the RFQ opens again with the same items and venues. */
@@ -10503,6 +10539,7 @@ function drawMsForm(d, x) {
         return '<tr><td><input type="checkbox" class="mqGot" data-i="' + i + '" aria-label="Quotation from ' + esc(s2.name) + '"' + (q ? ' checked' : '') + '></td><td>' + esc(s2.name) + '</td><td><input type="date" class="mqDate" data-i="' + i + '" value="' + esc(q ? q.date : '') + '" aria-label="Quotation date of ' + esc(s2.name) + '"></td></tr>'; }).join('') + '</tbody></table>' : '<div class="muted">Record the suppliers sent the RFQ first.</div>') + '</div>';
     }
     if (x.id === 'quotes' && f.key === 'count') return '<div>' + cap + '<div class="auto" id="mfq_count">' + (qList.length || esc(v.count || 0)) + '</div><div class="muted" style="font-size:var(--k-s-12,12px)">Counted by KAIROS</div></div>';
+    if (f.type === 'date' && k153Routed(d, x.id, f.key)) return '<div class="' + wide + '">' + cap + '<div class="auto">' + esc(val ? fmtDate(val) : '—') + '</div><div class="muted" style="font-size:var(--k-s-12,12px)">Filled by the routing only.</div></div>';
     if (f.type === 'date') return '<div class="' + wide + '">' + lab + '<input type="date" id="' + id + '" value="' + esc(val) + '">' + trNote(d, x, f.key, v) + '</div>';
     if (f.type === 'time') return '<div class="' + wide + '">' + lab + '<input type="time" id="' + id + '" value="' + esc(val) + '"></div>';
     if (f.type === 'num') return '<div class="' + wide + '">' + lab + '<input type="number" min="0" step="1" id="' + id + '" value="' + esc(val) + '"></div>';
@@ -10531,7 +10568,7 @@ function drawMsForm(d, x) {
   var paint = function () {
     box.innerHTML = '<div class="mshd" style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><span style="width:24px;height:24px;border-radius:50%;background:' + (x.done ? 'var(--g)' : 'var(--g)') + ';color:#fff;font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none">' + (x.done ? '✓' : num) + '</span><h2 style="margin:0;font-size:var(--k-s-16,16px)">' + esc(x.name) + '</h2></div>' +
       '<p class="sub" style="margin:0 0 12px">' + (!x.applicable ? 'Not needed for this PR.' : x.done ? 'Done. You can still correct it; KAIROS keeps the number already assigned.' : x.series || (x.doc && x.doc !== 'BAC') ? 'The next free numbers show below; saving confirms them. Enter the dates you have now; the milestone closes when all are filled.' : 'Enter the dates you have now; the milestone closes when all are filled.') + '</p>' +
-      (x.applicable ? '<div class="fg">' + x.fields.map(fld).join('') + (withSup ? supEditor() : '') + '</div>' : '') +
+      (x.applicable ? '<div class="fg">' + x.fields.map(fld).join('') + (withSup ? supEditor() : '') + '</div>' + k153Generic(d, x) : '') +
       (copied ? '<div class="msnote g">Filled from the previous milestone. Change only if different.</div>' : '') +
       (function () { var nn = (d.events || []).filter(function (e) { return e.event === 'Follow-up note'; }); var ln = nn[nn.length - 1]; return ln ? '<div class="msnote a">Last follow-up · ' + esc(short(ln.at)) + ' · ' + esc(ln.by) + ': “' + esc(ln.detail) + '”</div>' : ''; })() +
       (x.note ? '<div class="msnote a">' + esc(x.note) + '</div>' : '') +
@@ -11976,6 +12013,7 @@ function kCustodyTrail(d) {
 }
 /* opening a step window on a PR whose papers came back counts as picking them up */
 function kAutoPick(d, what) {
+  return;   // v153: opening a window no longer counts as receiving the papers; "Received from RP" does
   if (!d || !d.pr || !S.user) return;
   var mine = (d.tr || []).some(function (t) { return t.backTo && !t.picked && String(t.backTo).toLowerCase() === S.user.name.toLowerCase(); });
   if (!mine) return;
@@ -15159,13 +15197,13 @@ function jrTracks(d, s, view) {
     if (rec && rec.backKind === 'correction' && rec.picked) { prev = all.slice(); rec = null; }   // v90b: corrected papers go out again as a new round
     var spc = s.id === 'spaf' && d.spaf && d.spaf.cycles ? d.spaf.cycles : null;   // v90c: one SPAF round per attempt
     if (spc && rec && rec.picked && all.length < spc.length) { prev = all.slice(); rec = null; }
-    var ready = s.can && (saved || s.id === 'bur' || s.id === 'spaf') && (s.id !== 'award' || !!vals.sbac) && (!spc || (function (c) { c = c || {}; return c.v2 ? !!c.elNo : !!c.received; })(spc[spc.length - 1])) && (!T.after || vals[T.after]);   // v90c: NOA / PO-JO goes out once signed by the Head, SBAC
+    var ready = s.can && (saved || s.id === 'bur' || s.id === 'spaf' || (T.need && !T.need.length)) && (s.id !== 'award' || !!vals.sbac) && (!spc || (function (c) { c = c || {}; return c.v2 ? !!c.elNo : !!c.received; })(spc[spc.length - 1])) && (!T.after || vals[T.after]) && k153Need(d, s, T);   // v90c: NOA / PO-JO goes out once signed by the Head, SBAC
     var hb = rec ? rec.by : (p.Processor || 'processor');
     st.push({ k: 'out', label: prev.length ? 'Out to RP · round ' + (prev.length + 1) : 'Out to RP', note: rec ? rec.note : '', at: rec ? rec.handed : '', done: !!rec, act: !rec && ready, who: s.other ? 'the ' + s.other : (p.Processor || 'the processor'), tip: !rec && s.can && !ready ? (T.after && !vals[T.after] ? 'after ' + T.after : 'save the form first') : '' });
     var got = rec && (rec.rpGot || rec.released || rec.state === 'out' || rec.state === 'done');
     st.push({ k: 'got', label: 'Received by RP', at: rec ? (rec.rpGot || '') : '', done: !!got, act: !!rec && !got && rec.state === 'rp' && rp, who: 'the RP', id: rec && rec.id });
     st.push({ k: 'rel', label: 'Released to ' + T.to, note: rec ? rec.relNote : '', at: rec ? rec.released : '', sub: rec && rec.relTo ? rec.relTo : '', done: !!(rec && rec.released), act: !!rec && got && rec.state === 'rp' && rp, who: 'the RP', id: rec && rec.id, fix: !!(rec && rec.released) && rp });
-    if (T.back) {
+    if (T.back && !(T.rt && rec && rec.state === 'done' && !rec.back)) {   // v153: released under the old one-way rule
       st.push({ k: 'back', label: rec && rec.backKind === 'correction' ? 'Back · for correction' : 'Back to RP', bad: !!(rec && rec.backKind === 'correction'), note: rec ? rec.backNote : '', at: rec ? rec.back : '', done: !!(rec && rec.back), act: !!rec && rec.state === 'out' && rp, who: 'the RP', wait: rec && rec.state === 'out' ? 'out at ' + T.to : '', id: rec && rec.id, fix: !!(rec && rec.back) && rp });
       var bt = rec && rec.backTo ? rec.backTo : hb;   // v90e: the RP forwards the papers to the processor (her last click), then the processor receives
       st.push({ k: 'fwd', label: 'Forwarded to ' + bt, at: rec ? (rec.fwd || '') : '', sub: rec && rec.fwdBy ? 'by ' + rec.fwdBy : '', done: !!(rec && (rec.fwd || rec.picked)), act: !!(rec && rec.back && !rec.fwd && !rec.picked) && rp, who: 'the RP', id: rec && rec.id });
@@ -16832,11 +16870,11 @@ function v90eRoute(d, view, key, ti) {
   var tk = (jrTracks(d, s, view) || [])[ti]; if (!tk) return;
   var p = d.pr, T = tk.lbl.split(' · to '), next = -1; tk.stops.forEach(function (x, i) { if (next < 0 && !x.done) next = i; });
   var w = kWin('Routing · ' + tk.lbl, '', ''), win = w.querySelector('.kwin'); win.classList.add('v92w', 'v90np');
-  win.querySelector('.kwt').innerHTML = '<div class="v92wh"><div><b>Routing · ' + esc(T[0]) + ' · to ' + esc(T[1] || '') + '</b><small>PR ' + esc(p.PR_No) + ' · ' + esc(s.name) + '</small></div><button type="button" data-kx aria-label="Close">×</button></div>';
+  win.querySelector('.kwt').innerHTML = '<div class="v92wh"><div><b>Routing · ' + esc(T[0]) + ' · to ' + esc(k153Two(s.id, tk) || T[1] || '') + '</b><small>PR ' + esc(p.PR_No) + ' · ' + esc(s.name) + '</small></div><button type="button" data-kx aria-label="Close">×</button></div>';
   var n = tk.stops.length, me = String(S.user.name || '').toLowerCase();
   var mine = function (x) { return x.k === 'out' || x.k === 'pick'; };
   win.querySelector('.kwb').innerHTML =
-    '<div class="v92info"><span>PR</span><b>' + esc(p.PR_No) + '</b><span>Goes to</span><b>' + esc(T[1] || '') + '</b><span>End-user</span><b>' + esc(p.End_User || '—') + '</b><span>RP</span><b>receives, releases and forwards back to you</b></div>' +
+    '<div class="v92info"><span>PR</span><b>' + esc(p.PR_No) + '</b><span>Goes to</span><b>' + esc(k153Two(s.id, tk) || T[1] || '') + '</b><span>End-user</span><b>' + esc(p.End_User || '—') + '</b><span>RP</span><b>receives, releases and forwards back to you</b></div>' +
     '<div class="v92stops" style="grid-template-columns:repeat(' + n + ',1fr);--l:' + (50 / n) + '%">' + tk.stops.map(function (x, i) { var c = x.done ? 'ok' : i === next ? (mine(x) ? 'now' : 'ro') : (mine(x) ? '' : 'ro');
       return '<div class="v92s ' + c + '"><div class="v92dot">' + (x.done ? V92_CK : i + 1) + '</div><div class="v92lb">' + esc(x.label) + '</div><div class="v92at">' + (x.at ? esc(jrDT(x.at)) : mine(x) ? 'you' : 'the RP') + '</div></div>'; }).join('') + '</div>' +
     (next === 0 ? '<div class="v92act"><b>Out to RP</b><div class="v92f"><span>Note to the RP</span><input id="v90eNote" maxlength="200" placeholder="optional, e.g. rush for signature"></div><p class="v90cap">The papers show on the RP\'s My Work. You receive them back on the PR page (Received by you) after she forwards them.</p></div>'
@@ -16845,7 +16883,7 @@ function v90eRoute(d, view, key, ti) {
   w.addEventListener('click', function (e) { var x = e.target;
     if (x === w || x.closest('[data-kx]')) { e.stopPropagation(); kClose(); return; }
     if (x.id === 'v90eOut' && !x.disabled) { e.stopPropagation(); busy(x, true, 'Sending…');
-      call('handToRP', S.token, p.PR_No, tk.step, tk.idx, ($('v90eNote') || {}).value || '').then(function (r) { kClose(); afterAction(view, r, 's', p.PR_No + ': ' + T[0] + ' out to the RP', 'It shows on the RP\'s My Work for release to ' + (T[1] || '') + '.'); })
+      k153Out(p.PR_No, tk.step, tk.idx, ($('v90eNote') || {}).value || '').then(function (r) { kClose(); afterAction(view, r, 's', p.PR_No + ': ' + T[0] + ' out to the RP', 'It shows on the RP\'s My Work for release to ' + (k153Two(s.id, tk) || T[1] || '') + '.'); if (k153Has(r, s.id)) K153[s.id](r); })
         .catch(function (er) { busy(x, false); notify('e', "Couldn't send to the RP", er.message); }); } }, true);
 }
 call = (function (orig) { return function (fn) {
@@ -17004,7 +17042,7 @@ document.addEventListener('click', function (e) {
   var strip = t.closest('.v5tbar, .v90ctabs'); if (strip && S.v90frtOn) { v90fShowRoute(false); return; }
   var g = t.closest('[data-v90fgo]'); if (g && !g.disabled) { e.stopPropagation(); var a = g.dataset.v90fgo.split('|'), O = S.v90fOpen, X = v90fStepTracks(O.view, O.id); if (!X) return; var tk = X.T[+a[1]], no = X.d.pr.PR_No;
     busy(g, true, 'Saving…');
-    var pr = a[0] === 'out' ? call('handToRP', S.token, no, tk.step, tk.idx, ($('v90fNote') || {}).value || '') : call('pickUpPapers', S.token, no, 'received in the routing tab');
+    var pr = a[0] === 'out' ? k153Out(no, tk.step, tk.idx, ($('v90fNote') || {}).value || '') : call('pickUpPapers', S.token, no, 'received in the routing tab');
     pr.then(function (r) { if (r && r.pr) S.det[O.view] = r; v90fPaintRoute(); try { kRecDraw(O.view); } catch (er) {} notify('s', no + ': ' + (a[0] === 'out' ? tk.lbl.split(' · to ')[0] + ' out to the RP' : 'papers received'), a[0] === 'out' ? 'It shows on the RP\'s My Work.' : (r && r.pr && r.pr.Next_Step ? 'Next: ' + r.pr.Next_Step : '')); })
       .catch(function (er) { busy(g, false); notify('e', "Couldn't save", er.message); }); }
 }, true);
@@ -17013,9 +17051,9 @@ new MutationObserver(function () { if (!document.querySelector('.kov .kwin')) { 
 /* Route now ▶ opens the routing tab of the step's window (opening the window if needed) */
 function v90eAskRoute(d, view, s, tk, ti) {
   var T = tk.lbl.split(' · to ');
-  ask({ tone: 'g', icon: 'ok', title: 'Saved. Route the ' + T[0] + ' to ' + (T[1] || '') + ' now?', sub: 'PR ' + d.pr.PR_No + ' · ' + s.name,
+  ask({ tone: 'g', icon: 'ok', title: 'Saved. Route the ' + T[0] + ' to ' + (k153Two(s.id, tk) || T[1] || '') + ' now?', sub: 'PR ' + d.pr.PR_No + ' · ' + s.name,
         msg: 'This opens the <b>Routing</b> tab with <b>Out to RP</b> ready. Choose Later if the papers are not ready or the RP is not around; the step keeps <b>Out to RP ▶</b> on the PR page.',
-        ok: 'Route now ▶', cancel: 'Later' }).then(function (y) { if (!y) return; S.det[view] = d;
+        ok: 'Route now ▶', cancel: 'Later' }).then(function (y) { if (!y) return; S.det[view] = d; if (k153Has(d, s.id)) { try { kClose(); } catch (e) {} v90eRoute(d, view, s.key, ti); return; }
     var win = document.querySelector('.kov .kwin'); S.v90frtOn = true;
     if (win && S.v90fOpen && S.v90fOpen.id === s.id) { v90fInject(); v90fShowRoute(true); return; }
     S.v90fOpen = { view: view, id: s.id }; try { kOpenStep(view, s.id); } catch (e) { v90eRoute(d, view, s.key, ti); return; }
@@ -17251,22 +17289,24 @@ function k40Done(d) { var m = {}; ((d && d.ms) || []).forEach(function (x) { m[x
 function k40Show(r, id) {
   var ms = (r && r.ms) || [], i = -1; ms.forEach(function (x, k) { if (x.id === id) i = k; }); if (i < 0) return;
   var x = ms[i], nx = null, n = 0;
-  ms.forEach(function (y, k) { if (y.applicable !== false) { if (k <= i) n++; if (k > i && !nx && !y.done && y.applicable !== false) nx = y; } });
+  ms.forEach(function (y, k) { if (y.applicable !== false) { if (k <= i) n++; if (k > i && !nx && !y.done && y.applicable !== false && laneOf(y) === laneOf(x)) nx = y; } });
+  if (!nx) nx = k153Next(r, x);
   var rows = [['Saved', typeof fmtDT === 'function' ? fmtDT(x.doneAt || new Date()) : String(x.doneAt || '')]];
   if (x.docNo) rows.push(['Number', esc(x.docNo)]);
-  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows,
+  k153Key(r, x).forEach(function (z) { rows.push([z[0], esc(z[1])]); });
+  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: r.pr && r.pr.Status === ST.DONE && laneOf(x) === 'post' ? 'Every procurement and post-procurement step is done. The PR is completed.' : '',
         ok: nx ? 'Go to the next step: ' + nx.name + ' ▶' : 'Close', cancel: nx ? 'Close' : false })
     .then(function (y) { if (!y || !nx) return;
       setTimeout(function () { if (document.querySelector('.kd-ov')) return;   // "Route it now?" came up: that comes first
-        try { kClose(); kOpenStep('assess', nx.id); } catch (e) {} }, 700); });
+        try { kClose(); k153Go(r, nx); } catch (e) {} }, 700); });
 }
 call = (function (orig) { return function (fn) {
   var args = Array.prototype.slice.call(arguments, 1), ids = null;
   if (fn === 'saveSteps' && Array.isArray(args[2])) ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
   else if (fn === 'saveMilestone') ids = [args[2]];
   else if (fn === 'saveSpaf') ids = ['spaf'];
-  else if (fn === 'pickUpPapers') ids = ((((S.det || {}).assess) || {}).ms || []).map(function (x) { return x.id; });
-  var before = ids ? k40Done((S.det || {}).assess) : null, pr = orig.apply(this, arguments);
+  else if (fn === 'pickUpPapers') ids = ((k153Det(args[1]) || {}).ms || []).map(function (x) { return x.id; });
+  var before = ids ? k40Done(k153Det(args[1])) : null, pr = orig.apply(this, arguments);
   if (!ids || !ids.length) return pr;
   return pr.then(function (r) { try { var after = k40Done(r), id = ids.filter(function (k) { return after[k] && !before[k]; }).pop();
       if (id) setTimeout(function () { k40Show(r, id); }, 300); } catch (e) { console.log('confirm', e); } return r; });
@@ -17279,12 +17319,12 @@ function k63Missing(x) { return (x.fields || []).filter(function (f) { if (f.opt
     var v = (x.values || {})[f.key]; return v === undefined || v === null || String(v).trim() === ''; }).map(function (f) { return f.label; }); }
 call = (function (orig) { return function (fn) {
   var args = Array.prototype.slice.call(arguments, 1), pr = orig.apply(this, arguments);
-  if (fn !== 'saveSteps' || !Array.isArray(args[2])) return pr;
+  if (fn === 'saveMilestone' && /^(filecopy|coatx|impl)$/.test(args[2])) args[2] = [[args[2]]]; else if (fn !== 'saveSteps' || !Array.isArray(args[2])) return pr;
   var draft = S.k63Draft && Date.now() - S.k63Draft < 8000; S.k63Draft = 0;
   if (draft) return pr;
   var ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
   return pr.then(function (r) { try { var ms = (r && r.ms) || [], x = ms.filter(function (y) { return ids.indexOf(y.id) >= 0 && y.applicable !== false && !y.done; }).pop();
-      if (x) { var L = k63Missing(x); if (L.length) setTimeout(function () { ask({ tone: 'a', title: 'Saved, but this step is not complete yet', sub: 'To finish ' + x.name + ':', msg: '<ul class="k63ul">' + L.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); }, 300); } }
+      if (x) { var L = k63Missing(x).concat(k153Legs(r, x)); if (L.length && !k153CanOut(r, x)) setTimeout(function () { ask({ tone: 'a', title: 'Saved, but this step is not complete yet', sub: 'To finish ' + x.name + ':', msg: '<ul class="k63ul">' + L.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); }, 300); } }
     catch (e) { console.log('missing', e); } return r; });
 }; })(call);
 
@@ -17431,7 +17471,7 @@ document.addEventListener('click', function (e) { var o = e.target.closest && e.
 /* One tabbed window: header with the milestone's number at the upper right, core PR strip (added by kWin), tabs, body, footer.
    c = { id, title, sub, pill:[label, value], tabs:[...], tab, V, body(tab), print(tab) -> [[label, fn]] , extra(tab) -> footer html, change(e), click(e) } */
 function k63Form(d, c) {
-  var TAB = c.tab || 0, n = c.tabs.length, O = JSON.stringify(c.orig !== undefined ? c.orig : c.V);
+  var VW = c.view || 'assess', TAB = c.tab || 0, n = c.tabs.length, O = JSON.stringify(c.orig !== undefined ? c.orig : c.V);
   var w = kWin(c.title + ' · ' + d.pr.PR_No, '', '<span class="v90pmw" id="k63pw"></span><span style="flex:1"></span><span class="v90svw" id="k63sw"></span>'), win = w.querySelector('.kwin');
   win.classList.add('v48act', 'k62w');
   var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
@@ -17444,13 +17484,17 @@ function k63Form(d, c) {
     if (c.before) c.before();
     if (!draft && c.valid && !c.valid()) return;
     if (JSON.stringify(c.V) === O) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; }
-      var cur = ((S.det.assess || d).ms || []).filter(function (y) { return y.id === c.id; })[0] || {};   /* nothing new: say where the step stands */
-      if (cur.done) { k40Show(S.det.assess || d, c.id); return; }
-      var L0 = k63Missing(cur); if (L0.length) ask({ tone: 'a', title: 'Nothing new to save · this step is not complete yet', sub: 'To finish ' + (cur.name || c.title) + ':', msg: '<ul class="k63ul">' + L0.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); else notify('i', 'Nothing new to save', ''); return; }
+      var cur = ((S.det[VW] || d).ms || []).filter(function (y) { return y.id === c.id; })[0] || {};   /* nothing new: say where the step stands */
+      if (cur.done) { k40Show(S.det[VW] || d, c.id); return; }
+      if (k153CanOut(S.det[VW] || d, cur) && c.askRoute) { c.askRoute(); return; }
+      var L0 = k63Missing(cur).concat(k153Legs(S.det[VW] || d, cur)); if (L0.length) ask({ tone: 'a', title: 'Nothing new to save · this step is not complete yet', sub: 'To finish ' + (cur.name || c.title) + ':', msg: '<ul class="k63ul">' + L0.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); else notify('i', 'Nothing new to save', ''); return; }
     S.k63Draft = draft ? Date.now() : 0; busy(btn, true, 'Saving…');
-    call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]]).then(function (r) { S.det.assess = r; try { afterAction('assess', r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
+    (VW === 'post' ? call('saveMilestone', S.token, d.pr.PR_No, c.id, c.V) : call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]])).then(function (r) { S.det[VW] = r; try { afterAction(VW, r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
       kClose(); c.reopen(r, go ? Math.min(n - 1, TAB + 1) : TAB); })
       .catch(function (er) { busy(btn, false); notify('e', "Couldn't save " + d.pr.PR_No, er.message); }); };
+  var O2 = JSON.stringify(c.V), dirty = function () { return JSON.stringify(c.V) !== O2; };
+  if (c.guard) { w._dirty = dirty; w.addEventListener('click', function (e) { if (w._go || !(e.target === w || e.target.closest('[data-kx]')) || !dirty()) return; e.stopImmediatePropagation(); e.preventDefault();
+    ask({ tone: 'a', icon: 'warn', title: 'Close without saving?', sub: 'What you entered for ' + d.pr.PR_No + ' is not saved yet.', ok: 'Close without saving', cancel: 'Go back' }).then(function (y) { if (y) kClose(); }); }, true); }
   w.addEventListener('click', function (e) { var t = e.target, b;
     if ((b = t.closest('[data-k63t]'))) { TAB = +b.dataset.k63t; paint(); return; }
     if (t.id === 'k63pm') { var pw = t.parentNode, m0 = pw.querySelector('.v90pm'); if (m0) { m0.remove(); return; }
@@ -18049,14 +18093,241 @@ kMaster = (function (orig) { return function () { var r = orig.apply(this, argum
   try { var w = document.querySelector('.kov .kwin.kmd'); if (w && !w.querySelector('[data-k67t]')) { var f = w.querySelector('.kwt'), b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.k67t = '1'; b.textContent = 'Letter templates…'; b.style.cssText = 'margin-left:auto;margin-right:8px;font-size:12px;padding:3px 10px'; b.onclick = function (e) { e.stopPropagation(); k67TplEditor(); }; var x = f.querySelector('[data-kx]'); if (x) f.insertBefore(b, x); else f.appendChild(b); } } catch (e) {}
   return r; }; })(kMaster);
 
+/* ============ v153: the milestones after the PO / JO, per the approved mockup v152, and the routing lock for every mode ============
+   One milestone per window, tabs prepare → send / route → record. Papers that go through the RP finish a step only after "Received from RP". */
+function k153Det(no) { return ['assess', 'post', 'slips'].map(function (v) { return (S.det || {})[v]; }).filter(function (x) { return x && x.pr && x.pr.PR_No === no; })[0] || null; }
+function k153View(id) { return id === 'filecopy' || id === 'coatx' || id === 'impl' ? 'post' : 'assess'; }
+function k153Routed(d, id, key) { return id !== 'spaf' && ((d.tran || {})[id] || []).some(function (T) { return T.out === key || T.back === key; }); }
+function k153TurnIn(d) { var T = d.turnover; return T ? !!T.receivedAt : String(d.pr.Processed_At || '').slice(0, 10) < '2026-12-20'; }
+/* what this step needs saved before its papers can go out */
+function k153Need(d, s, T) { var v = (s.ms && s.ms.values) || {}; if (s.id === 'spaf') return true;
+  if (T.prev && (d.ms || []).some(function (y) { return y.id === T.prev && y.applicable !== false && !y.done; })) return false;
+  if (laneOf(s.ms || {}) === 'post' && !k153TurnIn(d)) return false;
+  return (T.need || []).every(function (k) { return String(v[k] || '').trim() !== ''; }); }
+function k153Two(id, tk) { return id === 'endorse' ? 'End-user and Inspection committee' : ''; }
+/* Out to RP ▶. The two endorsement memos go out together. */
+function k153Out(no, step, idx, note) { var p = call('handToRP', S.token, no, step, idx, note); if (step !== 'endorse') return p;
+  return p.then(function (r) { var o = Number(idx) ? 0 : 1, last = (r.tr || []).filter(function (t) { return t.step === step && Number(t.idx) === o; }).pop();
+    return !last || (last.backKind === 'correction' && last.picked) ? call('handToRP', S.token, no, step, o, note) : r; }); }
+function k153Tr(d, id, view) { try { var s = jrModel(d, view).filter(function (x) { return x.key === 'm:' + id; })[0]; return s ? jrTracks(d, s, view) || [] : []; } catch (e) { return []; } }
+function k153In(d, id, view) { var x = k62M(d, id), L = k153Tr(d, id, view || k153View(id)); return !!x.done || (L.length > 0 && L.every(function (t) { return t.stops.every(function (z) { return z.done; }); })); }
+function k153CanOut(d, x) { if (!x || !x.id || x.id === 'spaf') return false; var view = laneOf(x) === 'post' ? 'post' : 'assess', L = k153Tr(d, x.id, view);
+  return L.some(function (t, i) { return t.stops[0].act && !(S.v90eAsked || {})[d.pr.PR_No + '|' + x.id + '|' + i + '|' + ((t.prev || []).length)]; }); }
+/* the routing that is still missing, for the "not complete yet" dialog */
+function k153Legs(d, x) { if (!x || x.done || x.id === 'spaf') return []; return k153Tr(d, x.id, laneOf(x) === 'post' ? 'post' : 'assess').filter(function (t) { return !t.stops.every(function (z) { return z.done; }); }).map(function (t) { return 'Received from RP · ' + t.lbl; }); }
+
+/* ---- the routing table inside a window ---- */
+function k153Route(d, id, view, cap, wait) { var L = k153Tr(d, id, view); if (!L.length) return '<div class="k62cap">' + esc(wait) + '</div>';
+  var two = L.length > 1, x = k62M(d, id), t0 = L[0].stops, act = '', at = function (z) { return z && z.at ? esc(jrDT(z.at)) : ''; };
+  var all = L.every(function (t) { return t.stops.every(function (z) { return z.done; }); }), out = L.some(function (t) { return t.stops[0].act; }), pick = L.some(function (t) { return t.stops.some(function (z) { return z.k === 'pick' && z.act; }); }), begun = L.some(function (t) { return t.stops[0].done; });
+  if (L.every(function (t) { return t.none; })) return '<div class="k63ro">No routing logged on the trail</div>';
+  if (all) act = '<span class="ok">✓ Received from RP</span>';
+  else if (pick) act = '<button type="button" class="btn primary" data-k153pick="' + id + '|' + view + '">Received from RP ▶</button> <span class="k62cap">' + esc(cap || '') + '</span>';
+  else if (out) act = '<button type="button" class="btn primary" data-k153out="' + id + '|' + view + '">Route it now ▶</button>';
+  else if (begun) act = '<span class="k62cap">With the RP. Nothing to do here until the RP forwards the papers back to you.</span>';
+  else act = '<span class="k62cap">' + esc(wait) + '</span>';
+  var n = Math.max.apply(null, L.map(function (t) { return t.stops.length; })), ref = L.filter(function (t) { return t.stops.length === n; })[0].stops, rows = '';
+  for (var i = 0; i < n; i++) { var ok = L.every(function (t) { return !t.stops[i] || t.stops[i].done; }), lb = two && ref[i].k === 'rel' ? 'Released' : ref[i].label;
+    rows += '<tr><td>' + esc(lb) + '</td>' + L.map(function (t) { return '<td>' + at(t.stops[i]) + '</td>'; }).join('') + '<td class="' + (ok ? 'ok' : '') + '">' + (ok ? 'Done' : '—') + '</td></tr>'; }
+  return '<table class="k63tx"><tr><th>Leg</th>' + (two ? L.map(function (t) { return '<th>' + esc(t.lbl.split(' · to ')[1]) + '</th>'; }).join('') : '<th style="width:150px">Date</th>') + '<th style="width:80px">Status</th></tr>' + rows + '</table><div class="k153act">' + act + '</div>'; }
+/* the older one-page form (PS-DBM and the like): the same routing table under its fields */
+function k153Generic(d, x) { if (!x || !x.applicable || x.id === 'spaf' || !((d.tran || {})[x.id] || []).length) return '';
+  var view = laneOf(x) === 'post' ? 'post' : 'assess'; return '<div class="k153g"><span>Routing</span>' + k153Route(d, x.id, view, 'completes this milestone', 'The routing opens after this form is saved.') + '</div>'; }
+document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-k153out],[data-k153pick]'); if (!b || b.disabled) return; e.preventDefault(); e.stopPropagation();
+  var out = b.dataset.k153out, a = (out || b.dataset.k153pick).split('|'), id = a[0], view = a[1], w = b.closest('.kov'), d = w ? w._d : S.det[view]; if (!d) return;
+  if (w && w._dirty && w._dirty()) { notify('w', 'Save this tab first', 'What you typed is not saved yet.'); return; }
+  if (out) { var L = k153Tr(d, id, view), ti = 0; L.some(function (t, i) { if (t.stops[0].act) { ti = i; return true; } return false; }); if (w) kClose(); v90eRoute(d, view, 'm:' + id, ti); return; }
+  busy(b, true, 'Receiving…'); call('pickUpPapers', S.token, d.pr.PR_No, 'pressed Received from RP in the form').then(function (r) { S.det[view] = r; if (w) kClose(); try { afterAction(view, r, 's', d.pr.PR_No + ': papers received', ''); } catch (er) {} if (w && k153Has(r, id)) K153[id](r); })
+    .catch(function (er) { busy(b, false); notify('e', "Couldn't record the pickup", er.message); }); }, true);
+
+/* ---- what the "completed" dialog shows, and where it goes next ---- */
+function k153Key(r, x) { var v = x.values || {}, f = function (k) { return v[k] ? fmtDate(v[k]) : ''; };
+  var o = { bur: [(v.ftype || 'BUR / CAF') + ' no.', [v.bur, v.funded ? 'funded ' + f('funded') : ''].filter(Boolean).join(' · ')], issue: ['Conformed', f('conformed')], awardPosting: ['PhilGEPS award reference no.', v.pgref || ''], snod: ['Intended delivery / service date', f('intended')],
+    endorse: ['Endorsed', f('enduser')], filecopy: ['File location', v.loc || ''], coatx: ['Out to COA', [f('date'), v.rcvd].filter(Boolean).join(' · ')], impl: ['Endorsed to', v.to || ''] }[x.id];
+  return o && o[1] ? [o] : []; }
+function k153Next(r, x) { var l = laneOf(x), ms = r.ms || [];
+  if (l === 'post') return ms.filter(function (y) { return laneOf(y) === 'post' && y.applicable !== false && !y.done; })[0] || null;
+  if (ms.some(function (y) { return laneOf(y) === 'proc' && y.applicable !== false && !y.done; })) return null;
+  var T = r.turnover; if (r.pr && r.pr.Processed_At && String(r.pr.Processed_At).slice(0, 10) >= '2026-12-20' && !(T && T.handedAt)) return { id: 'turn', name: 'Turnover to post-procurement' };
+  return l === 'proc' ? ms.filter(function (y) { return laneOf(y) === 'deliv' && y.applicable !== false && !y.done; })[0] || null : null; }
+function k153Go(r, nx) { if (nx.id === 'turn') { k59Turn(r); return; } var v = laneOf(nx) === 'post' ? 'post' : 'assess'; if (!S.det[v] || S.det[v].pr.PR_No !== r.pr.PR_No) S.det[v] = r; kOpenStep(v, nx.id); }
+
+/* ---- facts and papers of every mode: SVP from NOA and PO / JO; DA, DC and LOV from their own PO / JO (and NOA) ---- */
+function k153F(d) { var t = k64Tpl(d); if (t === 'svp') return v5Facts(d, Object.assign({}, k62M(d, 'award').values || {}));
+  var c = k62M(d, 'contract'), F = k63Facts(d, Object.assign({}, c.values || {}), c.docNo || '', { da: 'price', dc: 'rfqd', lov: 'lrev' }[t] || 'price'), n = k62M(d, 'noa');
+  F.supName = F.supName || (c.values || {}).supplierName || ''; F.noa = n.docNo || ''; F.noaDate = (n.values || {}).prepared || ''; return F; }
+function k153Po(d, F) { if (k64Tpl(d) !== 'svp') return v5PoPages(F); var box = document.createElement('div'); box.className = 'v5pv'; box.style.cssText = 'position:fixed;left:-9999px;top:0;width:900px;--v5z:1'; document.body.appendChild(box); var h = v5PoFit(box, F); box.remove(); return '<div class="v5print">' + h + '</div>'; }
+function k153Noa(d, F) { return k64Tpl(d) === 'svp' ? '<div class="v5print">' + v5Noa(F) + '</div>' : k64LtrNoa(d, k62M(d, 'noa').values || {}, F.noa); }
+function k153See(t, h) { return function () { var x = h(); if (x) v90OpenPv(t, x, function () { printSlip(x); }); }; }
+function k153Ev(d, name) { var e = (d.events || []).filter(function (z) { return z.event === name; }).pop(); if (!e) return null; var m = String(e.detail || '').match(/^([^ ]+)(?: · cc ([^·]+))? · (.*)$/); return { at: e.at, to: m ? m[1] : '', cc: m && m[2] ? m[2].trim() : '', files: m ? m[3] : '' }; }
+
+/* ---- field rows ---- */
+function k153D(V, k, l, hint, future) { return k62Row(l, '<span class="dtw v48b"><input type="date" data-k="' + k + '" id="k153_' + k + '" value="' + esc(V[k] || '') + '"' + (future ? ' data-future="1"' : '') + '><button type="button" class="tdy v48tb" data-k153t="' + k + '">Today</button></span>', hint); }
+function k153T(V, k, l, ph, hint) { return k62Row(l, '<input data-k="' + k + '" value="' + esc(V[k] || '') + '" placeholder="' + esc(ph || '') + '" autocomplete="off">', hint); }
+function k153G(V, k, l, op, hint, dis) { return k62Row(l, '<span class="v5seg">' + op.map(function (o) { var a = Array.isArray(o) ? o : [o, o]; return '<button type="button" data-k153g="' + k + '|' + esc(a[0]) + '" class="' + (V[k] === a[0] ? 'on' : '') + '"' + (dis ? ' disabled' : '') + '>' + esc(a[1]) + '</button>'; }).join('') + '</span>', hint); }
+function k153R(l, v, hint) { return k62Row(l, '<div class="k63ro">' + (v ? esc(v) : '—') + '</div>', hint); }
+function k153Fd(V, k, l, hint) { return k153R(l, V[k] ? fmtDate(V[k]) : '', hint || 'Filled by the routing only.'); }
+
+/* one window. c: title rows per tab, print per tab, mail (send block), up (upload keys) */
+function k153Win(d, id, tab, c) {
+  var x = k62M(d, id), view = k153View(id), V = Object.assign({}, x.values || {}), o = JSON.parse(JSON.stringify(x.values || {})), L = { via: 'KAIROS', files: [] }, F;
+  if (c.def) c.def(V); S.v90fOpen = { view: view, id: id }; S.det[view] = d;
+  var who = view === 'post' ? (d.turnover && d.turnover.receivedBy) || S.user.name : d.pr.Processor || S.user.name, M = c.mail;
+  var lane = view === 'post' ? 'Post-procurement' : laneOf(x) === 'deliv' ? 'Pre-delivery' : 'Procurement';
+  var send = function () { var m = M.get(V), k = L.via !== 'Gmail', s = k153Ev(d, M.event), cp = function (l, v, w) { return k62Row(l, '<div class="k63cp"><div class="k63ro">' + esc(v || '—') + '</div><button type="button" class="btn" data-k153cp="' + w + '">Copy</button></div>'); };
+    return k153G({ via: L.via }, 'via', 'Send by', [['KAIROS', 'Send from KAIROS'], ['Gmail', 'Copy to Gmail']]) + (k ? k62Row('To', '<div class="k63ro">' + esc(m.to ? m.to + (M.name ? ' · ' + M.name : '') : M.none) + '</div>') +
+      k62Row('Attachments', '<label class="k62up"><input type="file" id="k153f" multiple hidden><span id="k153fb">' + (L.files.length ? '✓ ' + esc(L.files.join(', ')) : '⇪ ' + esc(M.ph)) + '</span></label>') +
+      k62Row('', '<button type="button" class="btn" id="k153send">Send</button>' + (s ? ' <span class="ok">✓ sent ' + esc(fmtDT(s.at)) + '</span>' : ''))
+      : cp('Email address', m.to, 'to') + cp('Subject', m.subject, 'subject') + cp('Message', 'Template message (not shown)', 'body')) + k153D(V, M.key, M.label, M.hint); };
+  if (M && M.pre) L.files = M.pre.filter(Boolean);
+  F = k63Form(d, { id: id, view: view, guard: 1, title: x.name, sub: lane + ' · with ' + who, pill: c.pill, tabs: c.tabs.map(function (t) { return t.t; }), tab: tab != null ? tab : c.start(V, x), V: V, orig: o,
+    reopen: function (r, t) { K153[id](r, t); }, askRoute: function () { var k = d.pr.PR_No + '|' + id + '|'; Object.keys(S.v90eAsked || {}).forEach(function (z) { if (z.indexOf(k) === 0) delete S.v90eAsked[z]; }); v90eCheckRoute(S.det[view] || d, [id]); },
+    body: function (t) { var T = c.tabs[t], lk = T.lock && !k153In(d, id, view), h = (T.send ? send() : '') + T.rows(V, x);
+      return (lk ? '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab ' + T.lock + '.</div><fieldset disabled class="k153lk">' + h + '</fieldset>' : h); },
+    print: function (t) { return c.tabs[t].print ? c.tabs[t].print(V, x) : null; },
+    click: function (e, paint) { var t = e.target, b;
+      if ((b = t.closest('[data-k153t]'))) { V[b.dataset.k153t] = todayISO(); paint(); return; }
+      if ((b = t.closest('[data-k153g]')) && !b.disabled) { var a = b.dataset.k153g.split('|'); if (a[0] === 'via') L.via = a[1]; else V[a[0]] = a[1]; paint(); return; }
+      if ((b = t.closest('[data-k153cp]'))) { k63Copy(M.get(V)[b.dataset.k153cp]); return; }
+      if (t.id === 'k153send') { var m = M.get(V); if (!m.to) { notify('w', 'No email address', M.none); return; } if (!L.files.length) { notify('w', 'Attach the files first', M.ph + '.'); return; }
+        busy(t, true, 'Sending…'); call('sendTransmittal', S.token, d.pr.PR_No, { kind: M.kind, to: m.to, cc: m.cc, subject: m.subject, body: m.body, docs: [], prFiles: L.files }).then(function (r) { busy(t, false); if (r.pr) d.events = r.pr.events || d.events; if (!V[M.key]) V[M.key] = String(r.at || todayISO()).slice(0, 10); notify('s', 'Sent to ' + r.to, 'The date is filled in; press Save.'); paint(); })
+          .catch(function (er) { busy(t, false); notify('e', "Couldn't send", er.message); }); } },
+    change: function (e, paint) { var t = e.target; if (t.dataset.k153ck) { V[t.dataset.k153ck] = t.checked ? 'Yes' : ''; return; }
+      if (t.id === 'k153f') { k63Upload(d, t.files, $('k153fb'), function (r) { r.forEach(function (f) { if (L.files.length < 4 && L.files.indexOf(f.name) < 0) L.files.push(f.name); }); paint(); }); return; }
+      if (t.dataset.k153up) { var a = t.dataset.k153up.split('|'); k63Upload(d, t.files, $('k153u_' + a[0]), function (r) { V[a[0]] = r.map(function (f) { return f.name; }).join(', '); V[a[1]] = (r[0] || {}).url || ''; paint(); }); } } });
+  F.w._d = d; F.w.querySelector('.kwin').classList.add('k153w'); loadSuppliers().then(function () { if (document.body.contains(F.w) && !F.w.querySelector('.v90pm') && !/^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName)) F.paint(); }).catch(function () {});
+  if (M && !S.v6me) call('rfqMailInfo', S.token).then(function (r) { S.v6me = { email: r.email, full: '' }; S.v6can = !!r.canMail; }).catch(function () { S.v6me = {}; });
+  return F;
+}
+function k153Up(V, k, url, l, ph, hint) { return k62Row(l, '<label class="k62up"><input type="file" data-k153up="' + k + '|' + url + '" accept=".pdf,.png,.jpg,.jpeg" hidden><span id="k153u_' + k + '">' + (V[k] ? '✓ ' + esc(V[k]) : '⇪ ' + esc(ph)) + '</span></label>' + (V[k] && V[url] ? '<a href="' + esc(V[url]) + '" target="_blank">Open the scan</a>' : ''), hint); }
+function k153Proof(d, event, m) { return function () { var s = k153Ev(d, event); if (!s) { notify('w', 'Not sent from KAIROS yet', 'The proof shows after Send.'); return ''; } return '<div class="v6print">' + v6Proof(d, m, { at: s.at, to: s.to, cc: s.cc, files: s.files, from: (S.v6me || {}).email || '' }) + '</div>'; }; }
+function k153ProofMenu(d, event, m) { var h = k153Proof(d, event, m); return [['Proof of sending · Print preview › Print', k153See('Proof of sending · PR ' + d.pr.PR_No, h)], ['Proof of sending · Save PDF', function () { var x = h(); if (x) printSlip(x); }]]; }
+function k153Mail(m, files) { return '<div class="v6gm"><div class="hd"><div class="sj">' + esc(m.subject) + '</div><div>to ' + esc(m.to || '(no email)') + '</div>' + (m.cc ? '<div>cc ' + esc(m.cc) + '</div>' : '') + '</div><div class="bd">' + esc(m.body).replace(/\n/g, '<br>') + (files ? '<div class="at"><b>Attachments</b><br>' + files.map(esc).join('<br>') + '</div>' : '') + '</div></div>'; }
+
+var K153 = {
+  bur: function (d, tab) { var p = d.pr, F = k153F(d), KN = F.kind === 'PO' ? 'Purchase Order' : 'Job Order', NA = F.noa ? 'NOA and ' : '', eu = (d.memo || {}).euc || {};
+    var ft = function (V) { return V.ftype || 'CAF'; }, mail = function (V) { return { to: firstEmailC(eu.contact || eu.email || ''), cc: (S.v6me || {}).email || '', subject: p.PR_No + ' | Approved ' + NA + KN + ' – for ' + ft(V),
+      body: 'Dear ' + (p.End_User || p.Office || 'Sir/Madam') + ',\n\nAttached ' + (F.noa ? 'are the approved Notice of Award (' + F.noa + ') and ' : 'is the approved ') + KN + ' (' + (F.po || '') + ') for the ' + F.title + ', awarded to ' + F.supName + ' in the amount of ₱' + v5pe(F.gross || F.amount) + '.\n\nKindly prepare the ' + (ft(V) === 'BUR' ? 'Budget Utilization Request (BUR)' : 'Certificate of Availability of Funds (CAF)') + ' and send us the funded copy, so we can issue the documents to the supplier for conforme.\n\nThank you.\n\nRespectfully yours,\n' + String(S.user.name || '').toUpperCase() + '\nProcurement Unit, PRO NCR' }; };
+    return k153Win(d, 'bur', tab, { pill: ['PO / JO no.', F.po || '—'], def: function (V) { if (!V.ftype) V.ftype = /^OVP/i.test(p.Office || '') ? 'BUR' : 'CAF'; },
+      start: function (V, x) { return !V.sent ? 0 : !k153In(d, 'bur') ? 1 : 2; },
+      mail: { get: mail, kind: 'bur', event: 'Approved copies emailed to end-user', key: 'sent', label: 'Date copy of NOA and PO / JO emailed to end-user', name: p.End_User || '', none: 'No email for ' + (p.End_User || p.Office || 'the end-user') + ' in the master data (end-users)', ph: 'Choose or drop the approved ' + NA + F.kind },
+      tabs: [{ t: 'Email to the end-user', send: 1, rows: function () { return ''; }, print: function (V) { return [['✉ The email · print preview', function () { v90OpenPv('Email to the end-user', k153Mail(mail(V)), null); }]].concat(F.noa ? [['Notice of Award · print preview', k153See('Notice of Award', function () { return k153Noa(d, F); })]] : [], [[KN + ' · print preview', k153See(KN, function () { return k153Po(d, F); })]]); } },
+        { t: 'Hard copy from the end-user', rows: function (V) { return k153G(V, 'ftype', 'BUR or CAF', ['BUR', 'CAF']) + k153D(V, 'signed', 'Date hard copy (BUR / CAF) received from end-user') + k62Row('Routing to FMS', k153Route(d, 'bur', 'assess', 'unlocks the next tab', 'The routing opens after the hard copy is received and this tab is saved.')); } },
+        { t: 'Result', lock: 2, rows: function (V) { return k153Fd(V, 'funded', 'Date funded BUR / CAF received') + k153T(V, 'bur', 'BUR / CAF no.', 'e.g. 27-01-0012') + k153Up(V, 'scan', 'scanUrl', 'Scan of the funded BUR / CAF', 'Choose or drop the scan', 'Goes with the email to the supplier.'); } }] }); },
+
+  issue: function (d, tab) { var F = k153F(d), t = k64Tpl(d), B = k62M(d, 'bur').values || {}, svp = t === 'svp', FN = B.ftype || (/^OVP/i.test(d.pr.Office || '') ? 'BUR' : 'CAF');
+    var mail = function (V) { var m = v6Mail(d, F, { fund: FN }); if (!svp) { m.body = m.body.replace(/\n2\. Approved Notice of Award \([^\n]*/, '').replace('\n3. Approved ', '\n2. Approved ').replace('\n4. Annex C', '\n3. Annex C').replace(', NOA, and Annex C', ' and Annex C'); } return m; };
+    var files = function () { return (svp ? [(F.noa || 'NOA') + ' Notice of Award'] : []).concat([(F.po || F.kind) + ' ' + (F.kind === 'PO' ? 'Purchase Order' : 'Job Order'), B.scan || 'Funded ' + FN + (B.bur ? ' ' + B.bur : ''), 'Annex C – Technical Specifications']); };
+    return k153Win(d, 'issue', tab, { pill: ['PO / JO no.', F.po || '—'], def: function (V) { V.fund = FN; }, start: function (V) { return V.issued ? 1 : 0; },
+      mail: { get: mail, kind: '', event: 'Transmittal emailed', key: 'issued', label: 'Date NOA and PO / JO emailed to supplier', name: F.supName, none: 'No email in the Supplier Directory for ' + F.supName, pre: [B.scan], ph: 'Choose or drop the ' + (svp ? 'NOA, ' : '') + F.kind + ', funded BUR / CAF and Annex C' },
+      tabs: [{ t: 'Transmittal email', send: 1, rows: function () { return ''; }, print: function (V) { var m = mail(V); return k153ProofMenu(d, 'Transmittal emailed', m).concat([['Transmittal letter · print preview', function () { var L = files(); v90OpenPv('Transmittal letter', k153Mail(m, L), function () { printSlip('<div class="v6print">' + v6Proof(d, m, { at: '', to: m.to, cc: m.cc, files: L.join(', '), from: (S.v6me || {}).email || '' }) + '</div>'); }); }]]); } },
+        { t: 'Conformity', rows: function (V) { return k153D(V, 'ack', 'Date supplier acknowledged receipt', 'Optional') + k153D(V, 'conformed', 'Date conformed by supplier') + k153Up(V, 'signedScan', 'signedUrl', 'Signed copies (scan)', 'Choose or drop the signed copies', 'Optional'); } }] }); },
+
+  awardPosting: function (d) { var F = k153F(d); return k153Win(d, 'awardPosting', 0, { pill: ['PO / JO no.', F.po || '—'], start: function () { return 0; },
+    tabs: [{ t: 'PhilGEPS posting of award', rows: function (V) { return k153R('Awarded supplier', (F.supName || '—') + ' · ₱' + v5pe(F.gross || F.amount)) + k153D(V, 'date', 'Date award posted on PhilGEPS') + k153T(V, 'pgref', 'PhilGEPS award reference no.'); } }] }); },
+
+  snod: function (d, tab) { var F = k153F(d), p = d.pr, K = confFacts(d), x = k62M(d, 'snod'), KN = F.kind === 'PO' ? 'Purchase Order' : 'Job Order';
+    var G = function (V) { return !/^SNOSS/.test(V.form || ''); }, kd = function (V) { return G(V) ? 'SNOD' : 'SNOSS'; }, VV = null;
+    var dd = function (V) { return Object.assign({}, d, { ms: d.ms.map(function (z) { return z.id === 'snod' ? Object.assign({}, z, { done: true, values: V }) : z; }) }); };
+    var mail = function (V) { var mm = d.memo || {}, w = G(V) ? 'delivery' : 'service'; return { to: (F.sup || {}).email || '', cc: [firstEmailC((mm.euc || {}).contact), (S.v6me || {}).email].filter(String).filter(Boolean).join('; '), subject: p.PR_No + ' | Supplier’s Notice of ' + (G(V) ? 'Delivery (SNOD)' : 'Service Schedule (SNOSS)') + ' – ' + F.supName,
+      body: 'Dear ' + F.sal + ',\n\nAttached is the ' + (G(V) ? 'Supplier’s Notice of Delivery (SNOD)' : 'Supplier’s Notice of Service Schedule (SNOSS)') + ' form for ' + (F.kind === 'PO' ? 'PO No. ' : 'JO No. ') + (F.po || '') + ' (' + F.title + '), with the approved ' + KN + ' and the technical specifications.\n\nKindly fill in Parts III to VI and submit the signed hard copy to the Procurement Unit at least five (5) working days before the intended ' + w + ' date.\n\nPlease coordinate the ' + w + ' schedule with the end-user and use the “Reply All” function in all succeeding correspondence.\n\nThank you.\n\nRespectfully yours,\n' + String(S.user.name || '').toUpperCase() + '\nProcurement Unit, PRO NCR' }; };
+    return k153Win(d, 'snod', tab, { pill: function () { return [(VV ? kd(VV) : 'SNOD') + ' no.', x.docNo || 'given on save']; }, def: function (V) { VV = V; if (!V.form) V.form = F.kind === 'JO' ? 'SNOSS (services)' : 'SNOD (goods)'; }, start: function (V) { return !x.docNo ? 0 : !V.issued ? 1 : 2; },
+      mail: { get: mail, kind: 'snod', event: 'SNOD emailed', key: 'issued', label: 'Date sent to supplier', hint: 'Send at least 5 working days before the intended delivery or service.', name: F.supName, none: 'No email in the Supplier Directory for ' + F.supName, ph: 'Choose or drop the form, approved ' + F.kind + ' and technical specifications' },
+      tabs: [{ t: 'Prepare the form', rows: function (V) { return k153G(V, 'form', 'Notice', ['SNOD (goods)', 'SNOSS (services)'], x.docNo ? 'Fixed once the number is assigned' : 'Suggested from the ' + F.kind + '.', !!x.docNo) +
+            (G(V) ? '' : k62Row('Type of service', '<select data-k="svc">' + ['', 'Catering', 'Office equipment repair', 'Motor vehicle repair', 'Other services'].map(function (o) { return '<option value="' + o + '"' + (V.svc === o ? ' selected' : '') + '>' + (o || 'Choose…') + '</option>'; }).join('') + '</select>')) +
+            k153D(V, 'prepared', 'Date prepared') + k153T(V, 'contact', 'Contact person', 'Optional · end-user contact, if not the usual one') + k153T(V, 'note', 'Note to the supplier', 'Optional'); },
+          print: function (V) { var h = noticeDoc(dd(V), V); return h ? k63Pv(kd(V) + ' form · PR ' + p.PR_No, h, (x.docNo || kd(V)) + ' form') : null; } },
+        { t: 'Notice to the supplier', send: 1, rows: function () { return ''; }, print: function (V) { return k153ProofMenu(d, 'SNOD emailed', mail(V)); } },
+        { t: 'Delivery schedule', rows: function (V) { var a = V.received || V.issued, n = a && V.intended ? v7wd(a, V.intended) : null, late = K.due && V.intended && V.intended > K.due;
+          return k153D(V, 'received', 'Date hard copy received from supplier', 'Optional') + k153D(V, 'intended', 'Intended delivery / service date', [n != null && n < 5 ? '<span class="amb">' + n + ' working days only · less than the required 5</span>' : '', late ? '<span class="amb">After the delivery due date · penalty applies unless extended</span>' : ''].filter(Boolean).join('<br>'), 1) +
+            k153R('Delivery due date', K.due ? fmtDate(K.due) : '', K.due ? 'Conforme date plus ' + K.term : 'Shows once the conforme date and the delivery term are recorded') + k153T(V, 'place', 'Delivery location / venue', 'Optional') +
+            k153G(V, 'slot', 'Time slot', [['Morning (8:00 AM to 12:00 NN)', 'Morning 8–12'], ['Afternoon (1:00 to 5:00 PM)', 'Afternoon 1–5']], 'Optional'); } }] }); },
+
+  endorse: function (d) { var s = k62M(d, 'snod'), nt = /^SNOSS/.test((s.values || {}).form || '') ? 'SNOSS' : 'SNOD';
+    return k153Win(d, 'endorse', 0, { pill: [nt + ' no.', s.docNo || '—'], start: function () { return 0; }, tabs: [{ t: 'Endorsement memos',
+      rows: function (V) { return k153D(V, 'prepared', 'Date memos prepared') + k62Row('Routing', k153Route(d, 'endorse', 'assess', 'completes this milestone', 'The routing opens after this tab is saved.')) + k153Fd(V, 'enduser', 'Date endorsed to end-user') + k153Fd(V, 'inspection', 'Date endorsed to inspection committee'); },
+      print: function () { var a = memoDoc(d, 'eu'); if (!a) return null; var L = k63Pv('Endorsement memos · PR ' + d.pr.PR_No, a + memoDoc(d, 'ic'), d.pr.PR_No + ' Endorsement memos'); return L.map(function (z) { return ['Both memos · ' + z[0], z[1]]; }); } }] }); },
+
+  filecopy: function (d) { return k153Win(d, 'filecopy', 0, { pill: ['PR no.', d.pr.PR_No], start: function () { return 0; }, tabs: [{ t: 'File copy',
+    rows: function (V) { return k62Row('Transaction history attached to the file', '<label class="k63ck"><input type="checkbox" data-k153ck="attached"' + (V.attached === 'Yes' ? ' checked' : '') + '> Yes</label>') + k153D(V, 'date', 'Date filed') + k153T(V, 'loc', 'File location', 'Box / folder no.', 'Optional'); },
+    print: function () { return k63Pv('Transaction history · PR ' + d.pr.PR_No, historyDoc(d), d.pr.PR_No + ' Transaction history'); } }] }); },
+
+  coatx: function (d, tab) { var v0 = k62M(d, 'coatx').values || {}, T = d.turnover, c = T && T.receivedAt ? k59Coa({ r: T.receivedAt, coa: v0.date || '' }) : null;
+    return k153Win(d, 'coatx', tab, { pill: ['Due date', c ? fmtDate(c.due) + (c.late ? ' · late' : '') : '—'], start: function () { return k153In(d, 'coatx') ? 1 : 0; },
+      tabs: [{ t: 'Prepare and route', rows: function (V) { return k153D(V, 'prepared', 'Date the letter was prepared') + k153D(V, 'signed', 'Date signed by the signatory') + k62Row('Routing', k153Route(d, 'coatx', 'post', 'unlocks the next tab', 'The routing opens after the letter is signed and this tab is saved.')); },
+          print: function (V) { return k63Pv('COA transmittal letter · PR ' + d.pr.PR_No, k59Letter(d, V), d.pr.PR_No + ' COA transmittal'); } },
+        { t: 'Result', lock: 1, rows: function (V) { return k153Fd(V, 'date', 'Date out to COA', 'The 5 working days stop on this date. Filled by the routing only.') + k153T(V, 'rcvd', 'Received by (COA)', 'Name on the receiving copy'); } }] }); },
+
+  impl: function (d, tab) { return k153Win(d, 'impl', tab, { pill: ['PR no.', d.pr.PR_No], def: function (V) { if (!V.to) V.to = (k64Tpl(d) === 'dbm' ? 'PO' : k153F(d).kind) === 'PO' ? 'PSMU (supplies and equipment)' : 'End-user (services)'; }, start: function () { return k153In(d, 'impl') ? 1 : 0; },
+    tabs: [{ t: 'Prepare and route', rows: function (V) { return k153G(V, 'to', 'Endorsed to', ['PSMU (supplies and equipment)', 'End-user (services)'], '', !!k62M(d, 'impl').values.date) + k153D(V, 'mdate', 'Memo date') + k62Row('Routing', k153Route(d, 'impl', 'post', 'unlocks the next tab', 'The routing opens after this tab is saved.')); },
+        print: function (V) { return k63Pv('Endorsement for implementation and payment · PR ' + d.pr.PR_No, k59Endorse(d, V), d.pr.PR_No + ' Endorsement for implementation and payment'); } },
+      { t: 'Result', lock: 1, rows: function (V) { return k153Fd(V, 'date', 'Date endorsed') + k153T(V, 'rcvdBy', 'Received by', 'Name on the receiving copy'); } }] }); }
+};
+function k153Has(d, id) { return !!(d && d.pr && K153[id] && (k64Tpl(d) !== 'dbm' || k153View(id) === 'post')); }
+/* every way into these steps opens the new windows */
+kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view], x = d && d.pr ? k62M(d, id) : {};
+  if (id === 'turn' && d) return k59Turn(d);
+  if (d && d.pr && K153[id] && x.id && x.applicable !== false && (d.pr.Status === ST.PROC || d.pr.Status === ST.DONE) && (k64Tpl(d) !== 'dbm' || k153View(id) === 'post')) return K153[id](d);
+  return orig.apply(this, arguments); }; })(kOpenStep);
+kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && x && K153[x.id] && (k64Tpl(d) !== 'dbm' || laneOf(x) === 'post')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
+v90Bur = function (d) { return K153.bur(d); };
+v6Issue = v90Issue = function (d) { return K153.issue(d); };
+v7Snod = v90Snod = function (d) { return K153.snod(d); };
+k59Post = v90Post = function (d, tab) { var id = K153[tab] ? tab : 'filecopy'; if (!k153TurnIn(d)) { S.det.post = d; return kOpenStep('post', id); } return K153[id](d); };
+
+/* ---- Turnover to post-procurement: one page ---- */
+var K153_DOCS = {
+  svp: ['Purchase Request', 'RFQ and Annex A', 'Quotations received', 'PhilGEPS posting (if any)', 'Abstract of canvass (signed)', 'Documentary requirements', 'Notice of Award (conformed)', 'PO / JO (conformed)', 'Funded BUR / CAF', 'Technical specifications', 'Proof of email to the supplier'],
+  da: ['Purchase Request', 'Request for Price Validation', 'Quotations received', 'Documentary requirements', 'PO / JO (conformed)', 'Funded BUR / CAF', 'Technical specifications', 'Proof of email to the supplier'],
+  dc: ['Purchase Request', 'BAC presentation', 'Request for Quotation', 'Quotations received', 'Documentary requirements', 'Post-qualification report', 'Notice of Award (conformed)', 'Signed resolution', 'PO / JO (conformed)', 'Notice to Proceed (conformed)', 'Funded BUR / CAF', 'Technical specifications', 'Proof of email to the supplier'],
+  lov: ['Purchase Request', 'BAC presentation', 'Request for Quotation', 'Quotations received', 'Abstract of quotations', 'Post-qualification report', 'Notice of Award (conformed)', 'Signed resolution', 'Legal clearance', 'Job Order (conformed)', 'Notice to Proceed (conformed)', 'Funded BUR / CAF', 'Technical specifications', 'Proof of email to the supplier'] };
+function k153Docs(d) { var t = k64Tpl(d), M = {}, L = K153_DOCS[t]; (d.ms || []).forEach(function (x) { M[x.id] = x; });
+  if (!L) return V90_TDOCS.map(function (z) { var h = !!z[1](M, d); return { name: z[0], pages: '', on: h, has: h }; });
+  var v = function (i, k) { return !!(M[i] && M[i].values && M[i].values[k]); }, dn = function (i) { return !!(M[i] && M[i].done); }, rf = M.rfqs || M.rfqd || M.rfql || {}, cf = v('issue', 'conformed');
+  var H = { 'RFQ and Annex A': !!rf.docNo, 'Request for Quotation': !!rf.docNo, 'Request for Price Validation': !!(M.price && M.price.docNo), 'Quotations received': v('quotes', 'got') || v('eligibility', 'received') || v('dcrev', 'received') || v('lrev', 'quotes'), 'PhilGEPS posting (if any)': !v('rfqs', 'pgneed') || v('rfqs', 'posted'),
+    'Abstract of canvass (signed)': dn('abstract'), 'Abstract of quotations': v('lrev', 'absdate'), 'Documentary requirements': dn('eligibility') || dn('dcrev'), 'BAC presentation': dn('bacp'), 'Post-qualification report': dn('twg'), 'Notice of Award (conformed)': t === 'svp' ? cf && !!(M.award && M.award.docNo) : v('noa', 'conformed'),
+    'Signed resolution': dn('recommend'), 'Legal clearance': dn('legal'), 'PO / JO (conformed)': cf, 'Job Order (conformed)': cf, 'Notice to Proceed (conformed)': v('ntp', 'conformed'), 'Funded BUR / CAF': v('bur', 'bur'), 'Proof of email to the supplier': v('issue', 'issued'), 'PhilGEPS posting of award': dn('awardPosting'), 'SNOD / SNOSS': !!(M.snod && M.snod.docNo) };
+  return L.concat(M.awardPosting && M.awardPosting.applicable ? ['PhilGEPS posting of award'] : [], ['SNOD / SNOSS']).map(function (n) { var h = H[n] === undefined ? true : H[n]; return { name: n, pages: '', on: h, has: h }; }); }
+function k153Turn(d) {
+  var p = d.pr, T = d.turnover || {}, got = !!T.receivedAt, conf = k62M(d, 'issue').values ? k62M(d, 'issue').values.conformed || '' : '', known = k153Docs(d); S.det.assess = d;
+  var docs = T.docs && T.docs.length ? T.docs.map(function (x) { var k = known.filter(function (z) { return z.name === x.name; })[0]; return { name: x.name, pages: x.pages || '', on: !!x.on, has: !!(k && k.has) }; }) : known, rem = T.remarks || '', sb = (T.sentBack || []).slice(-1)[0];
+  if (!conf) (d.ms || []).forEach(function (x) { if (!conf && x.values && x.values.conformed) conf = x.values.conformed; });
+  var w = kWin('Turnover to post-procurement · ' + p.PR_No, '', '<span style="flex:1"></span>' + (got ? '<button type="button" class="btn" data-kx>Close</button>' : '<button type="button" class="btn primary" id="k153ts">Save</button>')), win = w.querySelector('.kwin'); win.classList.add('v48act', 'k62w', 'k153w');
+  win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>Turnover to post-procurement</h2><p>Procurement · with ' + esc(p.Processor || S.user.name) + '</p></div><div class="k62no"><small>Conforme</small><b>' + esc(conf ? fmtDate(conf) : '—') + '</b></div></div><button type="button" data-kx aria-label="Close">×</button>';
+  var dis = got ? ' disabled' : '', O = JSON.stringify([docs, rem]);
+  var draw = function () { var bx = w.querySelector('.kwb'), y = bx.scrollTop;
+    bx.innerHTML = '<div class="k62b"><table class="k63tx k153doc"><tr><th style="width:34px"></th><th>Document</th><th style="width:120px">Source</th><th style="width:70px">Pages</th></tr>' + docs.map(function (x, i) { return '<tr><td><input type="checkbox" data-on="' + i + '" aria-label="' + esc(x.name || 'Paper') + '"' + (x.on ? ' checked' : '') + dis + '></td><td>' + (x.add && !got ? '<input data-nm="' + i + '" value="' + esc(x.name) + '" aria-label="Name of the paper" placeholder="Name of the paper">' : esc(x.name)) + '</td><td class="' + (x.has ? 'ok' : 'amb') + '">' + (x.has ? '✓ in KAIROS' : 'not in KAIROS') + '</td><td><input data-pg="' + i + '" value="' + esc(x.pages) + '" inputmode="numeric" aria-label="Pages, ' + esc(x.name) + '"' + dis + '></td></tr>'; }).join('') + '</table>' +
+      (got ? '' : '<button type="button" class="btn" id="k153ta" style="margin:6px 0 10px">＋ Add a paper</button>') + '<div class="k62g">' + k153R('To', (T.to && T.to !== 'Post-procurement' ? T.to + ' · ' : '') + 'Post-procurement') + k153R('Date turned over', T.handedAt ? fmtDT(T.handedAt) : '', 'Stamped when you save.') +
+      k62Row('Remarks', '<input id="k153tr" value="' + esc(rem) + '" placeholder="Optional"' + dis + '>') +
+      k62Row('Received by post-procurement', '<div class="k63ro">' + (got ? '<span class="ok">✓ ' + esc(T.receivedBy || '') + ' · ' + esc(fmtDT(T.receivedAt)) + '</span>' : T.handedAt ? '<span class="amb">Waiting for ' + esc(T.to || 'Post-procurement') + ' to press Receive</span>' : sb ? '<span class="red">Sent back: ' + esc(sb.note) + '</span>' : '—') + '</div>', got ? '' : 'This milestone completes when post-procurement presses Receive.') + '</div></div>'; bx.scrollTop = y; };
+  w.addEventListener('change', function (e) { var t = e.target; if (t.dataset.on != null) docs[+t.dataset.on].on = t.checked; if (t.dataset.nm != null) docs[+t.dataset.nm].name = t.value; if (t.dataset.pg != null) docs[+t.dataset.pg].pages = t.value.replace(/\D/g, ''); if (t.id === 'k153tr') rem = t.value; });
+  w.addEventListener('click', function (e) { var t = e.target;
+    if ((t === w || t.closest('[data-kx]')) && !got && JSON.stringify([docs, rem]) !== O) { e.stopImmediatePropagation(); ask({ tone: 'a', icon: 'warn', title: 'Close without saving?', sub: 'What you entered for ' + p.PR_No + ' is not saved yet.', ok: 'Close without saving', cancel: 'Go back' }).then(function (y) { if (y) kClose(); }); return; }
+    if (t.id === 'k153ta') { docs.push({ name: '', pages: '', on: true, has: false, add: 1 }); draw(); return; }
+    if (t.id === 'k153ts') { busy(t, true, 'Saving…'); call('turnOver', S.token, p.PR_No, { docs: docs.filter(function (x) { return x.name; }), remarks: rem }).then(function (r) { kClose(); try { afterAction('assess', r, 's', p.PR_No + ': turned over', ''); } catch (er) {} k153Turn(r);
+        setTimeout(function () { ask({ tone: 'g', title: p.PR_No + ': turned over', sub: 'Post-procurement receives it next.', msg: 'This milestone completes when ' + esc((r.turnover || {}).to || 'Post-procurement') + ' presses <b>Receive</b>.', ok: 'OK', cancel: false }); }, 300); })
+      .catch(function (er) { busy(t, false); notify('e', "Couldn't save", er.message); }); } }, true);
+  draw();
+}
+k59Turn = v90Turn = k153Turn;
+/* the turnover is a milestone on the PR page too, right after the last procurement step */
+jrModel = (function (orig) { return function (d, view) { var M = orig.apply(this, arguments);
+  try { var p = d.pr, T = d.turnover || null; if (!p.Processed_At || p.Status === ST.CANC || (!T && String(p.Processed_At).slice(0, 10) < '2026-12-20')) return M;
+    var post = (d.ms || []).filter(function (x) { return laneOf(x) !== 'proc'; }).map(function (x) { return 'm:' + x.id; }), i = -1; M.some(function (s, k) { if (post.indexOf(s.key) >= 0) { i = k; return true; } return false; }); if (i < 0) return M;
+    var done = !!(T && T.receivedAt), out = !!(T && T.handedAt), R = (S.user && S.user.roles) || [], mine = String(p.Processor).toLowerCase() === String(S.user.name).toLowerCase() || R.indexOf('Admin') >= 0 || R.indexOf('Supervisor') >= 0;
+    M.splice(i, 0, { key: 'b:turn', name: 'Turnover to post-procurement', lane: M[i - 1] ? M[i - 1].lane : 'Procurement', state: done ? 'done' : 'now', at: done ? T.receivedAt : out ? T.handedAt : '', sub: done ? 'received by ' + (T.receivedBy || 'post-procurement') : out ? 'waiting for ' + (T.to || 'post-procurement') + ' to receive' : '', can: view !== 'post' && mine }); } catch (e) { console.log('turn row', e); } return M; }; })(jrModel);
+jrOpen = (function (orig) { return function (view, key) { if (key === 'b:turn') { if (S.det[view]) k59Turn(S.det[view]); return; } return orig.apply(this, arguments); }; })(jrOpen);
+
+
 /* ============ v128: locked steps (all modes, approved 1 Jan 2027) — a step whose earlier steps are not done yet opens a dialog
    listing what has to be done first, with a button that goes there. A step already started or done still opens. ============ */
 kOpenStep = (function (orig) { return function (view, id) {
   try { var d = S.det[view], ms = (d && d.ms) || [], i = -1; ms.forEach(function (x, k) { if (x.id === id) i = k; });
     if (i > 0) { var x = ms[i], lane = x.lane || 'proc', started = x.done || x.docNo || Object.keys(x.values || {}).some(function (k) { return String(x.values[k] || '').trim() !== ''; });
-      var pre = started ? [] : ms.slice(0, i).filter(function (y) { return (y.lane || 'proc') === lane && y.applicable !== false && !y.done; });
+      var pre = started ? [] : ms.slice(0, i).filter(function (y) { return (lane !== 'post' && (y.lane || 'proc') === lane || (y.lane || 'proc') === 'proc') && y.applicable !== false && !y.done; });
+      if (lane === 'post' && !pre.length && !k153TurnIn(d)) pre = [{ id: 'turn', name: 'Turnover to post-procurement' }];
       if (pre.length) { ask({ tone: 'a', title: "You can't open this step yet", sub: x.name + ' · finish these first:', msg: '<ul class="k63ul">' + pre.map(function (y) { return '<li>' + esc(y.name) + '</li>'; }).join('') + '</ul>', ok: 'Go to: ' + pre[0].name + ' ▶', cancel: 'Close' })
-          .then(function (ok) { if (ok) orig.call(null, view, pre[0].id); }); return; } } } catch (e) { console.log('lock', e); }
+          .then(function (ok) { if (ok) { if (pre[0].id === 'turn') k59Turn(d); else orig.call(null, 'assess', pre[0].id); } }); return; } } } catch (e) { console.log('lock', e); }
   return orig.apply(this, arguments); }; })(kOpenStep);
 
 /* ============ KAIROS LOOK v139 · theme switch, left side menu, find, registry cards + details ============
@@ -18783,6 +19054,30 @@ body.lk-mini #lkSide .mwmd{display:none}
 })();
 </script>
 <!--/v150dash-->
+<style id="v153afterpo">
+body:has(.kov) #k59cards{display:none}
+.k62g .k153lk{display:contents}
+.k62g>.k153nt{grid-column:1/-1;max-width:none!important}
+.k153act{margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.k62g .k62up+a{display:inline-block;margin-top:4px;font-size:11px}
+.k153lk :is(.v5seg,.dtw,.k62up,input){opacity:.6}
+.k153doc input[type=checkbox]{width:15px;height:15px;min-height:0;margin:0}
+.k153doc td input:not([type=checkbox]){width:100%;height:24px;min-height:24px;padding:2px 6px}
+.k153g{margin:12px 0}.k153g>span:first-child{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
+@media(max-width:760px){
+.k153w .k62g{display:block!important}
+.k153w .k62g>*{display:block!important;text-align:left!important;justify-content:flex-start!important;width:auto;max-width:100%;padding-top:0}
+.k153w .k62g>:nth-child(odd):not(.k153nt):not(fieldset){margin:10px 0 4px}
+.k153w .k153lk{display:block;border:0;margin:0;padding:0}.k153w .k153lk>:nth-child(odd){margin:10px 0 4px;text-align:left!important}
+.k153w :is(.v5seg,.dtw,.k62up,.k63cp,.k63ro){max-width:100%}
+.k153w .v5seg{display:flex}.k153w .v5seg button{flex:1;white-space:normal}
+.k153w .k63tx{width:100%!important;table-layout:auto}.k153w .k63tx :is(td,th){width:auto!important;padding-left:5px;padding-right:5px}
+.k153w .k153doc td:last-child input{width:42px}
+.k153w .k62no b{white-space:nowrap}
+.k153w .k63tx :is(td,th){white-space:normal!important;overflow-wrap:break-word}.k153w .k153doc :is(td,th){padding:5px 4px}
+#k59cards{left:8px!important;right:8px!important;max-width:none!important}#k59cards .k59c{width:auto!important;max-width:none!important}
+}
+</style><!--/v153afterpo-->
 <style id="textsize">
 .ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
 #lkBot .lkn:not(:empty){font-size:10px}
