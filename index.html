@@ -17524,6 +17524,19 @@ kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view];
     if (id === 'quotes' || id === 'abstract' || id === 'eligibility') k65Canvass(d); }
   return orig.apply(this, arguments); }; })(kOpenStep);
 kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.pr.Mode) === 'svp' && x && (x.id === 'rfqs' || x.id === 'award')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
+/* v130b: an acknowledged PR of these modes shows its first milestone as NOW and opens it (no "Record solicitation / routing") */
+var K65_FIRST = { da: 'Request for Price Validation', dc: 'BAC presentation', lov: 'BAC presentation', svp: 'Request for Quotation' };
+jrModel = (function (orig) { return function (d) { var M = orig.apply(this, arguments);
+  try { if (d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0 && Array.isArray(M) && !M.some(function (x) { return x.state === 'now'; })) {
+    var f = M.filter(function (x) { return /^m:/.test(x.key || '') && x.state !== 'done'; })[0]; if (f) { f.state = 'now'; f.win = true; } } } catch (e) {} return M; }; })(jrModel);
+kNext = (function (orig) { return function (d, view) {
+  try { if (view !== 'post' && d && d.pr && d.pr.Status === ST.ACK && K65_NEW.indexOf(kTpl(d.pr.Mode)) >= 0) { var f = (d.ms || []).filter(function (x) { return x.applicable && !x.done && (x.lane || 'proc') === 'proc'; })[0]; if (f) return { ms: f }; } } catch (e) {}
+  return orig.apply(this, arguments); }; })(kNext);
+kTasks = (function (orig) { return function () { var T = orig.apply(this, arguments);
+  try { T.forEach(function (t) { if (t.act === 'Record solicitation / routing' && t.r && K65_NEW.indexOf(kTpl(t.r.Mode)) >= 0) t.act = K65_FIRST[kTpl(t.r.Mode)] || t.act; }); } catch (e) {} return T; }; })(kTasks);
+window.addEventListener('click', function (e) { var nb = e.target.closest && e.target.closest('[data-ka="next"]'); if (!nb) return;
+  var view = nb.closest('#kRecP') ? 'post' : 'assess', d = S.det[view]; if (!d || !d.pr || d.pr.Status !== ST.ACK || K65_NEW.indexOf(kTpl(d.pr.Mode)) < 0) return;
+  var nx = kNext(d, view); if (!nx || !nx.ms) return; e.preventDefault(); e.stopPropagation(); kOpenStep(view, nx.ms.id); }, true);
 
 /* ============ v128: locked steps (all modes, approved 1 Jan 2027) — a step whose earlier steps are not done yet opens a dialog
    listing what has to be done first, with a button that goes there. A step already started or done still opens. ============ */
