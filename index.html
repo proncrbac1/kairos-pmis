@@ -1137,7 +1137,7 @@ function full_(r) {
     template: templateOf_(r.Mode),
     rfqSup: rfqSupOf_(r.PR_No),
     ms: (function () { var cm = cancelMs_(r); return [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cm ? msState_(r).concat(cm ? [cm] : []) : []; })(),
-    cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelLate_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
+    cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelWhy_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
     memo: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cancelRow_(r.PR_No) ? memoNames_(r) : null,
     tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '' }; }) : [],
     tran: TRAN,
@@ -4483,20 +4483,26 @@ function spafLetterBack_(prNo, u, at) {
   spafPut_(r, msRows_(prNo).spaf, d, u, at, 'cycle ' + d.cycles.length + ' failed · RFQ round 2 · letter to the end-user ' + L.rlNo);
 }
 
-/* ---- Cancellation of procurement: its own milestone. Any milestone until the NOA is signed (DA: the PO / JO; PS-DBM: the APR). ---- */
+/* ---- Cancellation of procurement: its own milestone. Any milestone until the NOA is signed. DA: only at the receipt and evaluation. PS-DBM: only when no requested item is available. A failed technical verification can always end here. ---- */
 var CANCEL_NAME_ = 'Cancellation of procurement', CANCEL_F_ = parseFields_('at|Cancelled at|text;asked|Date the end-user’s request was received|date;doc|End-user’s supporting document|text;docUrl|Link|text?;reason|Reason|text;prepared|Date prepared|date;released|Date released to end-user|date;rcvdBy|Received by|text');
 function cancelRow_(prNo) { var m = msRows_(prNo).cancel; return m ? Object.assign(jsonOf_(m.Data), { no: m.Doc_No || '', _m: m }) : null; }
+/* '' = can be cancelled now; otherwise the sentence that says why not */
+function cancelNone_(r) { var v = msValues_(r.PR_No, 'vstore'), m = msRows_(r.PR_No).vstore; return !!m && m.Done === 'Yes' && Number(v.items) > 0 && String(v.avail) !== '' && Number(v.avail) === 0; }
+function cancelWhy_(r) { var t = templateOf_(r.Mode), l = cancelLate_(r), M = {}; if (l) return 'It is too late to cancel here. The ' + l + ' is already signed.'; if (t !== 'da' && t !== 'dbm') return '';
+  if (t === 'dbm') return !cancelNone_(r) ? 'In PS-DBM, the PR can be cancelled only when none of the requested items are available.' : msValues_(r.PR_No, 'realign').returned ? 'The papers were already returned to the end-user (RTS).' : '';
+  msState_(r).forEach(function (x) { M[x.id] = x; }); if (msValues_(r.PR_No, 'spaf').waitCancel) return '';
+  return M.price && M.price.done && M.eligibility && !M.eligibility.done ? '' : 'In Direct Acquisition, the PR is cancelled at the receipt and evaluation of the quotation, or after a failed technical verification.'; }
 function cancelLate_(r) { var t = templateOf_(r.Mode), v = function (id, k) { return String(msValues_(r.PR_No, id)[k] || ''); };
   if (r.Processed_At || r.Status === ST.DONE) return t === 'da' ? 'PO / JO' : t === 'dbm' ? 'APR' : 'NOA';
   if (t === 'svp') { var R = msRows_(r.PR_No); svpLegacy_(R); return R.award && jsonOf_(R.award.Data).approved ? 'NOA' : ''; }
   return t === 'da' ? (v('contract', 'approved') ? 'PO / JO' : '') : t === 'dbm' ? (v('aprapp', 'back') ? 'APR' : '') : v('noa', 'back') ? 'NOA' : ''; }
 function cancelOut_(prNo) { return trOf_(prNo).some(function (t) { return t.State !== 'done' || (t.Back_To && !t.Picked_At); }); }
-function cancelAt_(r) { var s = spafOf_(r.PR_No); if (s && s.waitCancel) return 'Pre-Award Technical Verification · cycle ' + s.cycles.length + ' · failed'; var x = msState_(r).filter(function (y) { return y.applicable && !y.done; })[0]; return x ? x.name : ''; }
+function cancelAt_(r) { if (templateOf_(r.Mode) === 'dbm') return 'Check availability in the PhilGEPS Virtual Store'; var s = spafOf_(r.PR_No); if (s && s.waitCancel) return 'Pre-Award Technical Verification · cycle ' + s.cycles.length + ' · failed'; var x = msState_(r).filter(function (y) { return y.applicable && !y.done; })[0]; return x ? x.name : ''; }
 function cancelDone_(r, c) { c = c || cancelRow_(r.PR_No); if (!c || c.ok !== 'Yes' || !String(c.rcvdBy || '').trim()) return false; var t = trOf_(r.PR_No).filter(function (x) { return x.Step_Id === 'cancel'; }).pop(); return !!t && t.State === 'done' && !!t.Picked_At && t.Back_Kind !== 'correction'; }
 /* the milestone as the screens see it; null = not part of this PR */
 function cancelMs_(r) {
   var c = cancelRow_(r.PR_No), s = msRows_(r.PR_No).spaf, w = s && jsonOf_(s.Data).waitCancel, ok = !!c && c.ok === 'Yes';
-  if (!ok && (!(c || w) || [ST.ACK, ST.PROC].indexOf(r.Status) < 0 || cancelLate_(r))) return null;
+  if (!ok && (!(c || w) || [ST.ACK, ST.PROC].indexOf(r.Status) < 0 || cancelWhy_(r))) return null;
   var v = Object.assign({}, c || {}), m = (c || {})._m || {}; delete v._m; delete v.no; if (!v.at) v.at = cancelAt_(r); if (c && c.no) v.control = c.no;
   return { id: 'cancel', name: CANCEL_NAME_, stage: 'Cancellation', fields: CANCEL_F_, doc: '', series: 'NC', copy: null, note: '', tag: '', lane: 'proc', values: v, docNo: (c || {}).no || '', docNo2: '', applicable: true, done: cancelDone_(r, c), startedAt: m.Started_At || '', doneAt: m.Done_At || '' };
 }
@@ -4512,11 +4518,12 @@ function saveCancel(token, prNo, v, yes) {
       log_(u.name, prNo, CANCEL_NAME_, 'received by ' + by); refreshNext_(findPR_(prNo), at, { Updated_By: u.name, Updated_At: at }); return full_(findPR_(prNo));
     }
     if ([ST.ACK, ST.PROC].indexOf(r.Status) < 0) throw new Error('Only a PR in process can be cancelled here (status: ' + r.Status + ').');
-    var late = cancelLate_(r); if (late) throw new Error('It is too late to cancel here. The ' + late + ' is already signed.');
+    var why = cancelWhy_(r), dbm = templateOf_(r.Mode) === 'dbm'; if (why) throw new Error(why);
     [['asked', 'Date the end-user’s request was received'], ['prepared', 'Date prepared']].forEach(function (k) { var x = String(v[k[0]] || ''); if (x) { okDate_(x, k[1]); if (x > tdy) throw new Error('"' + k[1] + '" cannot be a future date (today is ' + tdy + ').'); } d[k[0]] = x; });
-    if (d.asked && d.prepared && d.prepared < d.asked) throw new Error('"Date prepared" cannot be before the end-user’s request was received.');
+    if (dbm) d.asked = msValues_(prNo, 'vstore').date || '';      // no request to wait for: the check itself is the ground
+    if (d.asked && d.prepared && d.prepared < d.asked) throw new Error('"Date prepared" cannot be before ' + (dbm ? 'the Virtual Store check.' : 'the end-user’s request was received.'));
     d.reason = String(v.reason || '').trim().slice(0, 300); d.doc = String(v.doc || '').slice(0, 200); d.docUrl = String(v.docUrl || '').slice(0, 500);
-    var miss = CANCEL_F_.filter(function (f) { return ['asked', 'doc', 'reason', 'prepared'].indexOf(f.key) >= 0 && !d[f.key]; }).map(function (f) { return f.label; }), no = '';
+    var miss = CANCEL_F_.filter(function (f) { return ['asked', 'doc', 'reason', 'prepared'].indexOf(f.key) >= 0 && !d[f.key]; }).map(function (f) { return dbm && f.key === 'doc' ? 'Supporting document' : f.label; }), no = '';
     if (yes) {
       if (miss.length) throw new Error('To cancel the procurement, fill in: ' + miss.join(', ') + '.');
       if (cancelOut_(prNo)) throw new Error('The papers are still out. Press "Received from RP" first, then cancel the procurement.');
@@ -4527,7 +4534,7 @@ function saveCancel(token, prNo, v, yes) {
     if (yes) {
       var s = msRows_(prNo).spaf; if (s) { var sd = jsonOf_(s.Data); if (!sd.closed) { sd.cancelled = true; if (sd.waitCancel) { delete sd.waitCancel; var l = sd.cycles[sd.cycles.length - 1]; l.decided = true; l.decidedAt = at; l.ncNo = no; } putRow_(TAB.ms, s._row, { Data: JSON.stringify(sd) }); } }
       putRow_(TAB.reg, findPR_(prNo)._row, { Status: ST.CANC, Cancel_Reason: d.reason, Next_Step: CANCEL_NAME_, Step_Since: at, Waiting_For: '', Updated_By: u.name, Updated_At: at });
-      log_(u.name, prNo, 'Cancelled', 'At the end-user’s request · ' + no + ' · ' + d.reason + ' · supporting document: ' + d.doc + (d.at ? ' · at ' + d.at : ''));
+      log_(u.name, prNo, 'Cancelled', (dbm ? 'No item available at PS-DBM · ' : 'At the end-user’s request · ') + no + ' · ' + d.reason + ' · supporting document: ' + d.doc + (d.at ? ' · at ' + d.at : ''));
       setCustody_(prNo);
     } else { putRow_(TAB.reg, findPR_(prNo)._row, { Updated_By: u.name, Updated_At: at }); log_(u.name, prNo, CANCEL_NAME_, 'draft saved'); }
     return full_(findPR_(prNo));
@@ -17393,7 +17400,7 @@ function k40Show(r, id) {
   var rows = [['Saved', typeof fmtDT === 'function' ? fmtDT(x.doneAt || new Date()) : String(x.doneAt || '')]];
   if (x.docNo) rows.push(['Number', esc(x.docNo)]);
   k153Key(r, x).forEach(function (z) { rows.push([z[0], esc(z[1])]); });
-  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: [r.pr && r.pr.Status === ST.DONE && (laneOf(x) !== 'proc' || (x.id === 'realign' && k155None(r))) ? 'Every procurement and post-procurement step is done. The PR is completed.' : '', x.id === 'realign' && !(x.values || {}).newpr ? 'When the new PR comes in, open this window again and type its PR no. on the Result tab.' : '', x.id === 'cancel' ? 'PR ' + esc(r.pr.PR_No) + ' is <b>Cancelled</b>. Its number will not be used again.' : ''].filter(Boolean).join('<br>'),
+  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: [r.pr && r.pr.Status === ST.DONE && (laneOf(x) !== 'proc' || (x.id === 'realign' && k155None(r))) ? 'Every procurement and post-procurement step is done. The PR is completed.' : '', x.id === 'realign' && !(x.values || {}).newpr ? 'When the new PR comes in, open this window again and type its PR no. on the Result tab.' : '', x.id === 'vstore' && r.cx && !r.cx.late ? 'No item is available. Return the papers to the end-user (RTS), or press <b>Cancel the procurement</b> in this window or in Record actions.' : '', x.id === 'cancel' ? 'PR ' + esc(r.pr.PR_No) + ' is <b>Cancelled</b>. Its number will not be used again.' : ''].filter(Boolean).join('<br>'),
         ok: nx ? 'Go to the next step: ' + nx.name + ' ▶' : 'Close', cancel: nx ? 'Close' : false })
     .then(function (y) { if (!y || !nx) return;
       setTimeout(function () { if (document.querySelector('.kd-ov')) return;   // "Route it now?" came up: that comes first
@@ -17578,7 +17585,7 @@ function k63Form(d, c) {
     win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>'; };
   var paint = function () { var ae = document.activeElement, ak = ae && w.contains(ae) && ae.dataset.k; if (c.tabsOf) { c.tabs = c.tabsOf(); n = c.tabs.length; TAB = Math.min(TAB, n - 1); } head(); if (ak) setTimeout(function () { var e2 = w.querySelector('input[data-k="' + ak + '"]'); if (e2 && (document.activeElement === document.body || !document.activeElement)) e2.focus({ preventScroll: true }); }, 0);
     w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>'; var k6t = w.querySelector('.k63tabs'), k6o = k6t && k6t.querySelector('.on'); if (k6o && k6t.scrollWidth > k6t.clientWidth) k6t.scrollLeft = Math.max(0, k6o.offsetLeft - k6t.offsetLeft - (k6t.clientWidth - k6o.offsetWidth) / 2);   /* phones: the open tab stays in view */
-    var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
+    var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + k156Btn(d, c.id) + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
     $('k63sw').innerHTML = TAB < n - 1 ? '<button type="button" class="btn primary" id="k63sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k63sv">Save</button>'; };
   var save = function (btn, draft, go) {
     if (c.before) c.before();
@@ -17597,6 +17604,7 @@ function k63Form(d, c) {
   if (c.guard) { w._dirty = dirty; w.addEventListener('click', function (e) { if (w._go || !(e.target === w || e.target.closest('[data-kx]')) || !dirty()) return; e.stopImmediatePropagation(); e.preventDefault();
     ask({ tone: 'a', icon: 'warn', title: 'Close without saving?', sub: 'What you entered for ' + d.pr.PR_No + ' is not saved yet.', ok: 'Close without saving', cancel: 'Go back' }).then(function (y) { if (y) kClose(); }); }, true); }
   w.addEventListener('click', function (e) { var t = e.target, b;
+    if (t.closest('[data-k156w]')) { k156FromWin(d, JSON.stringify(c.V) !== O); return; }
     if ((b = t.closest('[data-k63t]'))) { TAB = +b.dataset.k63t; paint(); return; }
     if (t.id === 'k63pm') { var pw = t.parentNode, m0 = pw.querySelector('.v90pm'); if (m0) { m0.remove(); return; }
       var L = c.print(TAB); pw.insertAdjacentHTML('beforeend', '<div class="v90pm">' + L.map(function (x, i) { return '<button type="button" data-k63p="' + i + '">' + esc(x[0]) + '</button>'; }).join('') + '</div>'); pw._L = L; return; }
@@ -18495,9 +18503,9 @@ function k156Rl(d, kind, c) { var n = {}; ((d.spaf || {}).cycles || []).forEach(
   return k60Memo({ date: k60Date(c.rprep || todayISO()), from: (d.memo || {}).from, to: (d.memo || {}).head, toD: 'Head, ' + (d.pr.End_User || 'End-user'), subj: 'SECOND ROUND OF CANVASS (RFQ ROUND 2)',
     open: 'This is to inform your office that the ' + (one ? 'single quotation' : 'quotations') + ' received for the following procurement transaction did not pass the pre-award technical verification, and that there is no other quotation within the ABC:', rows: k156Rows(d, kind === 'ft', c, ['Letter No.', c.rlNo || '']),
     body: '<p>In view thereof, the Procurement Unit will conduct a second round of canvass (RFQ round 2) for the same items. A fresh pre-award technical verification will follow with the result of the second round.</p><p>For your information.</p>' }); }
-function k156Nc(d, V, no) { return k60Memo({ date: k60Date(V.prepared || todayISO()), from: (d.memo || {}).from, to: (d.memo || {}).head, toD: 'Head, ' + (d.pr.End_User || 'End-user'), subj: 'NOTICE OF CANCELLATION OF PROCUREMENT',
-    open: 'This is to inform your office that the following procurement transaction is cancelled at your request, as supported by the document your office submitted:', rows: k156Rows(d, 0, null, ['Notice No.', no || '']),
-    body: '<p><b>Reason:</b> ' + esc(String(V.reason || '').trim().replace(/\.$/, '')) + '. The PR and its supporting papers are returned herewith for your appropriate action. The PR number will not be reused.</p><p>For your information and appropriate action.</p>', att: ['Purchase Request and supporting papers', 'End-user’s supporting document'], ack: K60_ACK }); }
+function k156Nc(d, V, no) { var dbm = k64Tpl(d) === 'dbm'; return k60Memo({ date: k60Date(V.prepared || todayISO()), from: (d.memo || {}).from, to: (d.memo || {}).head, toD: 'Head, ' + (d.pr.End_User || 'End-user'), subj: 'NOTICE OF CANCELLATION OF PROCUREMENT',
+    open: 'This is to inform your office that the following procurement transaction is cancelled' + (dbm ? ', as supported by the attached document:' : ' at your request, as supported by the document your office submitted:'), rows: k156Rows(d, 0, null, ['Notice No.', no || '']).concat(dbm ? [['PS-DBM check', k60Date(V.asked) + ' · 0 of ' + ((k62M(d, 'vstore').values || {}).items || '') + ' items available']] : []),
+    body: '<p><b>Reason:</b> ' + esc(String(V.reason || '').trim().replace(/\.$/, '')) + '. The PR and its supporting papers are returned herewith for your appropriate action. The PR number will not be reused.</p><p>For your information and appropriate action.</p>', att: ['Purchase Request and supporting papers', dbm ? 'PS-DBM result / supporting document' : 'End-user’s supporting document'], ack: K60_ACK }); }
 function k156Pv(name, file, h) { return k63Pv(name, h, file).map(function (x) { return [name + ' · ' + x[0], x[1]]; }); }
 
 /* ---- what comes after a cycle ---- */
@@ -18583,15 +18591,16 @@ K153.spaf = function (d, tab) {
 /* ---- Cancellation of procurement ---- */
 K153.cancel = function (d, tab) {
   var x = k62M(d, 'cancel'), v0 = x.values || {}, ok = v0.ok === 'Yes', p = d.pr, V = Object.assign({}, v0), sp = ((d.spaf || {}).cycles || []).slice(-1)[0], W = sp ? sp.supplierName : k156Win(d).name, back = ok && k153In(d, 'cancel', 'assess'), F; S.det.assess = d;
-  if (!V.at) V.at = ((kNext156(d, 'assess') || {}).ms || {}).name || '';
+  var dbm = k64Tpl(d) === 'dbm', vs = k62M(d, 'vstore').values || {}, KD = dbm ? 'Supporting document' : 'End-user’s supporting document'; if (dbm && !ok) { V.asked = vs.date || ''; if (!V.reason) V.reason = 'None of the requested items are available at PS-DBM'; }
+  if (!V.at) V.at = dbm ? k62M(d, 'vstore').name : ((kNext156(d, 'assess') || {}).ms || {}).name || '';
   var o0 = JSON.parse(JSON.stringify(V)), start = tab != null ? tab : back ? 1 : 0;
-  var rows = [function () { var h = k153R('Cancelled at', V.at) + k153D(V, 'asked', 'Date the end-user’s request was received') + k153Up(V, 'doc', 'docUrl', 'End-user’s supporting document', 'Choose or drop the letter (required)') + k62Row('Reason', '<textarea data-k="reason">' + esc(V.reason || '') + '</textarea>') + k153D(V, 'prepared', 'Date prepared'), rt = k62Row('Routing to the end-user', k153Route(d, 'cancel', 'assess', 'unlocks the next tab', 'The routing opens after the cancellation is saved.'));
+  var rows = [function () { var h = k153R('Cancelled at', V.at) + (dbm ? k153R('Date checked in the PhilGEPS Virtual Store', fmtDate(V.asked)) + k153R('Items available at PS-DBM', '0 of ' + (vs.items || '')) + k153Up(V, 'doc', 'docUrl', KD, 'Choose or drop the PS-DBM result or the letter (required)') : k153D(V, 'asked', 'Date the end-user’s request was received') + k153Up(V, 'doc', 'docUrl', KD, 'Choose or drop the letter (required)')) + k62Row('Reason', '<textarea data-k="reason">' + esc(V.reason || '') + '</textarea>') + k153D(V, 'prepared', 'Date prepared'), rt = k62Row('Routing to the end-user', k153Route(d, 'cancel', 'assess', 'unlocks the next tab', 'The routing opens after the cancellation is saved.'));
       return (ok ? '<fieldset disabled class="k153lk">' + h + '</fieldset>' : h) + rt; },
     function () { var h = k153Fd(V, 'released', 'Date released to end-user') + k153T(V, 'rcvdBy', 'Received by', 'Name on the receiving copy') + k153R('PR status', ok ? 'Cancelled' : 'In process'); return back ? h : '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab 1.</div><fieldset disabled class="k153lk">' + h + '</fieldset>'; }];
-  var miss = function () { return [['asked', 'Date the end-user’s request was received'], ['doc', 'End-user’s supporting document'], ['reason', 'Reason'], ['prepared', 'Date prepared']].filter(function (k) { return !String(V[k[0]] || '').trim(); }).map(function (k) { return k[1]; }); };
+  var miss = function () { return [['asked', 'Date the end-user’s request was received'], ['doc', KD], ['reason', 'Reason'], ['prepared', 'Date prepared']].filter(function (k) { return !String(V[k[0]] || '').trim(); }).map(function (k) { return k[1]; }); };
   var left = function () { var L = ok ? [] : miss().concat(['The cancellation is not confirmed yet (Save ▾, Save and go to the next tab)']); if (!back) L.push('Received from RP · Notice of cancellation and PR papers'); if (!String(V.rcvdBy || '').trim()) L.push('Received by'); return L; };
   var put = function (yes) { return call('saveCancel', S.token, p.PR_No, V, !!yes); };
-  F = k153Win(d, 'cancel', start, { title: CANCEL156, sub: 'Requested by the end-user · ' + (p.End_User || p.Office || ''), pill: ['Notice no.', x.docNo || 'given on save'], V: V, orig: o0, tabs: [], start: function () { return start; }, tabsOf: function () { return ['Prepare and route', 'Result']; },
+  F = k153Win(d, 'cancel', start, { title: CANCEL156, sub: (dbm ? 'No item available at PS-DBM · ' : 'Requested by the end-user · ') + (p.End_User || p.Office || ''), pill: ['Notice no.', x.docNo || 'given on save'], V: V, orig: o0, tabs: [], start: function () { return start; }, tabsOf: function () { return ['Prepare and route', 'Result']; },
     body: function (t) { return rows[t](); }, print: function (t) { return t === 0 ? k156Pv('Notice of cancellation', 'Notice of cancellation ' + (x.docNo || p.PR_No), k156Nc(d, V, x.docNo)) : null; },
     force: function (go) { return go && !ok; }, same: function () { if (x.done) k40Show(d, 'cancel'); else k156Say('Nothing new to save · this step is not complete yet', 'To finish ' + CANCEL156 + ':', left()); },
     save: function (V2, draft, go) { var tell = function (t, s, L) { setTimeout(function () { k156Say(t, s, L); }, 420); };
@@ -18605,10 +18614,13 @@ K153.cancel = function (d, tab) {
 };
 function k156Out() { ask({ tone: 'a', title: 'The papers are still out', msg: 'Press <b>Received from RP ▶</b> first. Then you can cancel the procurement.', ok: 'OK', cancel: false }); }
 function k156Start(d) { var cx = d.cx || {}, nx = kNext156(d, 'assess');
-  if (cx.late) return ask({ tone: 'a', title: 'It is too late to cancel here', msg: 'The ' + esc(cx.late) + ' is already signed.', ok: 'OK', cancel: false });
+  if (cx.late) return ask({ tone: 'a', title: 'This PR cannot be cancelled here', msg: esc(cx.late), ok: 'OK', cancel: false });
   if (cx.out) return k156Out();
-  ask({ tone: 'a', title: 'Start the cancellation of PR ' + d.pr.PR_No + '?', sub: 'Now at: ' + ((nx && nx.ms && nx.ms.name) || ''), msg: 'This opens the Cancellation of procurement window. You need the end-user’s supporting document. Nothing is cancelled until you confirm there.', ok: 'Open the window ▶', cancel: 'Go back' }).then(function (y) { if (y) K153.cancel(d); }); }
-function k156CanCancel(d) { var p = d && d.pr, R = (S.user && S.user.roles) || []; return !!(p && d.cx && !k62M(d, 'cancel').id && (String(p.Processor).toLowerCase() === String(S.user.name).toLowerCase() || R.indexOf('Admin') >= 0 || R.indexOf('Supervisor') >= 0)); }
+  ask({ tone: 'a', title: 'Start the cancellation of PR ' + d.pr.PR_No + '?', sub: 'Now at: ' + ((nx && nx.ms && nx.ms.name) || ''), msg: 'This opens the Cancellation of procurement window. You need ' + (k64Tpl(d) === 'dbm' ? 'the PS-DBM result or the end-user’s letter' : 'the end-user’s supporting document') + '. Nothing is cancelled until you confirm there.', ok: 'Open the window ▶', cancel: 'Go back' }).then(function (y) { if (y) K153.cancel(d); }); }
+function k156CanCancel(d) { var p = d && d.pr, R = (S.user && S.user.roles) || []; return !!(p && d.cx && !(d.cx.late && /^(da|dbm)$/.test(k64Tpl(d))) && !k62M(d, 'cancel').id && (String(p.Processor).toLowerCase() === String(S.user.name).toLowerCase() || R.indexOf('Admin') >= 0 || R.indexOf('Supervisor') >= 0)); }
+/* DA: the button is in the Receipt and evaluation window; PS-DBM: in the Virtual Store check, once no item is available */
+function k156Btn(d, id) { return { eligibility: 'da', vstore: 'dbm' }[id] === k64Tpl(d) && (k156CanCancel(d) || (k62M(d, 'cancel').id && d.cx && !d.cx.late)) ? '<button type="button" class="btn" data-k156w="1">Cancel the procurement</button>' : ''; }
+function k156FromWin(d, dirty) { if (dirty) { notify('w', 'Save first', 'This window has changes that are not saved yet.'); return; } if (k62M(d, 'cancel').id) K153.cancel(d); else k156Start(d); }
 kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, arguments);
   try { if (view !== 'post') { var el = $('kRecA'), d = S.det.assess; if (el) { var old = el.querySelector('[data-k156c]'); if (old) old.remove(); var kmb = el.querySelector('.kmb');
     if (kmb && k156CanCancel(d)) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn hidden'; b.style.display = 'none'; b.dataset.more = 'Other'; b.dataset.k156c = '1'; b.textContent = 'Cancel the procurement'; b.onclick = function () { k156Start(S.det.assess); }; kmb.parentNode.appendChild(b); } } } } catch (e) { console.log('cancel action', e); }
@@ -19492,6 +19504,10 @@ body:has(.kov) #k59cards{display:none}
 .k156h{width:100%}
 @media(max-width:760px){.k156d button{padding:10px 8px}.k156w .k62g textarea{font-size:16px}}
 .k60l table.k60mt td{white-space:normal}
+/* one PR strip per window; room between the footer buttons; the two choices stay inside on phones */
+.kwin.k155w>.v90core{display:none!important}
+[data-k156w]{margin-right:8px}
+@media(max-width:480px){.kwin.v48act .k62g .v5seg{flex-wrap:wrap}}
 </style><!--/v156tv-->
 <style id="textsize">
 .ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
