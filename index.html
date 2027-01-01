@@ -2024,6 +2024,9 @@ var FS = {
   PERF: 'hope|Date endorsed to HOPE for approval|date;approved|Date returned to PU (approved)|date;notarized|Date signed and notarized by winning bidder|date',
   LEGAL: 'out|Date endorsed to Legal Office|date;back|Date returned to PU|date',
   RPV: 'prepared|Date prepared|date;sent|Date sent|date;quoted|Date of quotation|date;deadline|Deadline|date?;supplier|Identified supplier|supplier;amount|Quoted amount|money',
+  RPV2: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
+  DAREV: 'received|Date of receipt of quotation|date;amount|Quoted amount|money;phic|PhilHealth contribution|text?;phicdate|Date received (PhilHealth contribution)|date?;eresult|Result|select:Complied~Awaiting compliance;pending|Result must be Complied (now: Awaiting compliance)|text|eresult=Awaiting;asof|Date as of|date;notes|Notes|text?',
+  DACON: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;supplier|Winning supplier|supplier;amount|Amount|money;vat|Tax|select:VAT~NON-VAT;cls|Classification|select:Goods~Services;sbac|Date signed by the SBAC Head|date',
   PAY: 'paymode|Payment mode|select:Petty cash / reimbursement (end-user processes)~Regular disbursement (PU processes)',
   BURDA: 'supplier|Supplier, from the Supplier Directory|supplier;amount|Amount|money;bur|BUR / CAF no.|text;prepared|Date prepared|date;conformed|Date conformed by supplier|date;term|Contract term (for the reports)|term',
   VSTORE: 'date|Date checked in the PhilGEPS Virtual Store|date;items|Items in the PR|num;avail|Items available at PS-DBM|num;notavail|Not available (RTS to end-user)|calc',
@@ -2052,11 +2055,11 @@ var MS = {
         ['award', 'NOA and PO / JO: preparation and OVP approval', 'Award and contract', FS.AWARD, { series: 'NOA+POJO', copy: { from: 'abstract', map: { supplier: 'supplier', amount: 'amount' } }, note: 'Prepared together, routed to OVP together, returned together.' }],
         ['bur', 'Approved NOA and PO / JO to the end-user (BUR / CAF)', 'Award and contract', FS.FUNDEU],
         ['issue', 'NOA and PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE]].concat(TAILS),
-  da: [['payMode', 'Identify payment mode', 'Procurement', FS.PAY, { note: 'DA applies up to ₱200,000. Petty cash: ₱15,000 and below. Regular disbursement: PU processes at any amount.' }],
-       ['price', 'Request for Price Validation', 'Procurement', FS.RPV, { series: 'RPV' }],
-       ['eligibility', 'Documentary requirements', 'Procurement', FS.ELIG, { note: 'PhilGEPS registration; PhilHealth contribution for the 3 months before the date of quotation.' }],
-       ['contract', 'PO / JO (no NOA) and BUR / CAF', 'Contract', FS.BURDA, { copy: { from: 'price', map: { supplier: 'supplier', amount: 'amount' } } }],
-       ['conform', 'Supplier conformity', 'Contract', FS.ONE]].concat(TAILS),
+  da: [['price', 'Request for Price Validation', 'Procurement', FS.RPV2, { series: 'RPV' }],
+       ['eligibility', 'Receipt and evaluation', 'Procurement', FS.DAREV],
+       ['contract', 'Contract', 'Contract', FS.DACON, { series: 'POJO', copy: { from: 'price', map: { supplier: 'supplier' } }, note: 'No NOA for Direct Acquisition.' }],
+       ['bur', 'PO / JO to the end-user (BUR / CAF)', 'Award and contract', FS.FUNDEU],
+       ['issue', 'PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE]].concat(TAILS),
   dc: [['bac', 'Presentation to BAC (through SBAC)', 'Procurement', FS.SBAC, { doc: 'BAC' }],
        ['rfq', 'Request for Quotation (direct canvass)', 'Procurement', FS.RFQ, { doc: 'RFQ' }],
        ['twg', 'Post-qualification by TWG (SBAC assigns TWG)', 'Procurement', FS.SBAC],
@@ -4377,6 +4380,25 @@ function saveSpaf(token, prNo, rec, note) {
   });
 }
 
+
+/* v128: Request for Price Validation sent from KAIROS (DA): one email to the supplier, with the files uploaded for it. */
+function sendRpvEmail(token, prNo, m) {
+  m = m || {};
+  var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.');
+  var u = authProc_(token, r);
+  if (!canMailRfq_(u)) throw new Error('Sending from KAIROS is for the system owner only. Use "Copy to Gmail".');
+  var s = suppliers_().filter(function (x) { return x.id === String(m.supplier || ''); })[0];
+  if (!s) throw new Error('Choose the supplier first.');
+  var to = firstEmail_(s.email); if (!to) throw new Error(s.name + ' has no email address in the Supplier Directory.');
+  if (MailApp.getRemainingDailyQuota() < 1) throw new Error('The daily email limit is used up. Use "Copy to Gmail".');
+  var att = []; (Array.isArray(m.fileIds) ? m.fileIds : []).slice(0, 10).forEach(function (id) { try { att.push(DriveApp.getFileById(String(id)).getBlob()); } catch (e) {} });
+  var o = { to: to, subject: String(m.subject || prNo).slice(0, 250), body: String(m.body || '').slice(0, 20000), name: 'Procurement Unit, PRO NCR' };
+  if (att.length) o.attachments = att;
+  MailApp.sendEmail(o);
+  log_(u.name, prNo, 'RPV emailed', s.name + ' <' + to + '>');
+  return { to: to, name: s.name, at: now_(), files: att.length };
+}
+
 /* ===== KAIROS on Firebase: small server additions (appended to Code.gs) ===== */
 statusBase_ = function () { return location.origin + location.pathname; };
 /* PDFs are made in the browser; the server part keeps the same checks, name and log as savePrPdf. */
@@ -4421,7 +4443,7 @@ function kfbSyncPin(name, pin) {
 }
 
 
-    return {isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbSyncPin:kfbSyncPin};
+    return {isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbSyncPin:kfbSyncPin};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -7184,7 +7206,7 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .kwin{font-size:13px!important}.kwin small,.kwin .v90cap,.kwin .v5h,.kwin th,.kwin .l.s{font-size:11.5px!important}
 .kwin .kwb{flex:1 1 auto;min-height:0}
 
-.kwin.k62w{width:min(760px,calc(100vw - 32px))!important;max-width:760px!important}
+.kwin.k62w{width:min(860px,calc(100vw - 32px))!important;max-width:860px!important}
 .k62w .kwt{display:flex;align-items:center;gap:10px}.k62w .v48ah{display:flex;align-items:center;gap:10px;flex:1}.k62no{margin-left:auto;border:1px solid #c9d8ee;background:#fff;border-radius:6px;padding:2px 10px;text-align:right}.k62no small{display:block;font-size:11px;color:#6b7482}
 .k62core{display:flex;gap:18px;padding:7px 14px;border-bottom:1px solid #e6eaf0}.k62core small{display:block;color:#6b7482}
 .k62b{padding:12px 14px}.k62g{display:grid;grid-template-columns:170px 1fr;gap:8px 12px;align-items:center}.k62g>label{color:#3b4452;text-align:right}
@@ -7192,6 +7214,12 @@ button[data-v90frt].v90frt-off{opacity:.55}
 .k62up{display:flex;align-items:center;min-height:28px;border:1px dashed #b8c2d0;border-radius:4px;padding:4px 7px;color:#6b7482;cursor:pointer}
 .k62t{border-collapse:collapse;width:100%}.k62t td{border:1px solid #e1e7ef;padding:4px 8px}.k62w .ok{color:#15803d}.k62w .red{color:#c62828}
 .k62w *{box-sizing:border-box}.k62g>div{min-width:0}.k62g select,.k62g input{max-width:100%}
+.k63tabs{display:flex;border-bottom:1px solid #d5e2f3;padding:0 14px}.k63tabs span{padding:7px 14px;border-bottom:2px solid transparent;color:#6b7482;cursor:pointer}.k63tabs span.on{border-color:#1d4ed8;color:#1d4ed8}
+table.k63grid{border-collapse:collapse;width:100%;border:1px solid #d5e2f3}.k63grid th{background:#eaf2fc;font-weight:normal;color:#3b4452;text-align:left;padding:5px 8px;border:1px solid #d5e2f3}.k63grid td{border:1px solid #e1e7ef;padding:0}.k63grid td input{border:0!important;border-radius:0!important;width:100%;padding:5px 8px;background:transparent}.k63grid .add{padding:5px 8px;color:#1d4ed8;cursor:pointer}
+.k63ro{padding:4px 7px;border:1px solid #e6eaf0;border-radius:4px;background:#fafbfc;min-height:28px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.k63cp{display:flex;gap:6px}.k63cp .k63ro{flex:1}
+table.k63tx{border-collapse:collapse;width:100%}.k63tx td,.k63tx th{padding:5px 8px;border:1px solid #e1e7ef}.k63tx th{background:#eaf2fc;font-weight:normal;text-align:left}.k63tx .r{text-align:right}.k63tx tr.tot td{font-weight:bold}
+.k63ck{display:inline-flex;gap:6px;align-items:center}.k63ck input{width:13px;height:13px;margin:0}
+.k63ul{margin:4px 0 0 18px;padding:0}.k63ul li{margin:3px 0}.k62w .k62no{margin-right:30px}
 
 </style>
 </head>
@@ -16851,6 +16879,22 @@ call = (function (orig) { return function (fn) {
   return pr.then(function (r) { try { var after = k40Done(r), id = ids.filter(function (k) { return after[k] && !before[k]; }).pop();
       if (id) setTimeout(function () { k40Show(r, id); }, 300); } catch (e) { console.log('confirm', e); } return r; });
 }; })(call);
+/* ============ v128: "What's missing" protocol (all modes, approved 1 Jan 2027) ============
+   An official Save that leaves the step incomplete lists what is still missing. "Save draft" (any form) does not ask. */
+document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('button'); if (b && /^\s*Save draft/.test(b.textContent || '')) S.k63Draft = Date.now(); }, true);
+function k63Missing(x) { return (x.fields || []).filter(function (f) { if (f.opt || f.type === 'auto' || f.type === 'calc') return false;
+    if (f.when && !new RegExp('^' + f.when.re).test(String((x.values || {})[f.when.key] || ''))) return false;
+    var v = (x.values || {})[f.key]; return v === undefined || v === null || String(v).trim() === ''; }).map(function (f) { return f.label; }); }
+call = (function (orig) { return function (fn) {
+  var args = Array.prototype.slice.call(arguments, 1), pr = orig.apply(this, arguments);
+  if (fn !== 'saveSteps' || !Array.isArray(args[2])) return pr;
+  var draft = S.k63Draft && Date.now() - S.k63Draft < 8000; S.k63Draft = 0;
+  if (draft) return pr;
+  var ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
+  return pr.then(function (r) { try { var ms = (r && r.ms) || [], x = ms.filter(function (y) { return ids.indexOf(y.id) >= 0 && y.applicable !== false && !y.done; }).pop();
+      if (x) { var L = k63Missing(x); if (L.length) setTimeout(function () { ask({ tone: 'a', title: 'Saved, but this step is not complete yet', sub: 'To finish ' + x.name + ':', msg: '<ul class="k63ul">' + L.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); }, 300); } }
+    catch (e) { console.log('missing', e); } return r; });
+}; })(call);
 
 /* v123b: AOC remarks per the approved rules (no "Responsive"); certification centered. */
 v8rmk = function (q, i, n, ABC) { var a = q.on ? Number(q.amount) || 0 : 0; if (!a) return 'No quote submitted.';
@@ -16950,79 +16994,183 @@ k57Paper = (function (orig) { return function (d, R, c, ci) { var h = String(ori
     .replace(/<div class="sc">II\. SAMPLE \/ PROOF SUBMISSION<\/div><table>[\s\S]*?<\/table>/, sec2)
     .replace('that the menu presented has been evaluated', 'that the menu presented has been evaluated'); }; })(k57Paper);
 
-/* ============ v127 stage 4: DA windows (approved v119) — Request for Price Validation · Documentary requirements ============ */
+/* ============ v128: DA windows per approved mockup v125 (1 Jan 2027) — one milestone per window, tabs prepare → send → record ============
+   ② Request for Price Validation (Preparation · Send) · ③ Receipt and evaluation · ④ Contract (PO / JO · Tax · Routing). BUR / CAF onward: existing windows. */
 function k62M(d, id) { return ((d.ms || []).filter(function (x) { return x.id === id; })[0]) || {}; }
-function k62Months(q) { var m = String(q || '').match(/^(\d{4})-(\d{2})/); if (!m) return []; var y = +m[1], mo = +m[2], L = [];
-  for (var i = 3; i >= 1; i--) { var yy = y, mm = mo - i; while (mm < 1) { mm += 12; yy--; } L.push(MONTHS[mm - 1] + ' ' + yy); } return L; }
-function k62Win(d, title, sub, pill, body, foot) {
-  var w = kWin(title + ' · ' + d.pr.PR_No, '', foot), win = w.querySelector('.kwin'); win.classList.add('v48act', 'k62w');
-  win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(title) + '</h2><p>' + esc(sub) + '</p></div>' + (pill ? '<div class="k62no"><small>' + pill[0] + '</small><b>' + esc(pill[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>';
-  w.querySelector('.kwb').innerHTML = '<div class="k62b">' + body + '</div>';
-  return w; }
-function k62Row(l, inner, cap) { return '<label>' + l + '</label><div>' + inner + (cap ? '<div class="k62cap">' + cap + '</div>' : '') + '</div>'; }
 function k62Date(k, v) { return '<input type="date" data-k="' + k + '" value="' + esc(v || '') + '" style="width:160px">'; }
-function k62Save(d, id, V, btn) { busy(btn, true, 'Saving…');
-  return call('saveSteps', S.token, d.pr.PR_No, [[id, V]]).then(function (r) { S.det.assess = r; try { afterAction('assess', r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {} return r; })
-    .catch(function (er) { busy(btn, false); notify('e', "Couldn't save " + d.pr.PR_No, er.message); }); }
-function k62Upload(d, inp, box) { var f = inp.files && inp.files[0]; if (!f) return; var rd = new FileReader();
-  rd.onload = function () { var b64 = String(rd.result).split(',')[1]; box.textContent = 'Uploading ' + f.name + '…';
-    call('savePrFile', S.token, d.pr.PR_No, f.name, f.type || 'application/pdf', b64).then(function () { box.innerHTML = '<span class="ok">✓ ' + esc(f.name) + '</span>'; }).catch(function (er) { box.textContent = 'Upload failed: ' + er.message; }); };
-  rd.readAsDataURL(f); }
-function k62RpvPaper(d, V, no) { var p = d.pr, it = (d.rfqForm && d.rfqForm.items) || [], s = (S.sup || []).filter(function (x) { return x.id === V.supplier; })[0] || {};
-  var rows = it.length ? it.map(function (x) { return '<tr><td style="text-align:center">' + esc(x.qty || '') + '</td><td style="text-align:center">' + esc(x.unit || '') + '</td><td>' + esc(x.desc || '') + '</td><td></td><td></td></tr>'; }).join('') : '<tr><td style="text-align:center">1</td><td style="text-align:center">lot</td><td>' + esc(p.Particulars || '') + '</td><td></td><td></td></tr>';
+function k62Row(l, inner, cap) { return '<label>' + l + '</label><div>' + inner + (cap ? '<div class="k62cap">' + cap + '</div>' : '') + '</div>'; }
+function k62Num(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')) || 0; }
+function k62Sup(id) { return (S.sup || []).filter(function (s) { return s.id === id; })[0] || null; }
+function k62Peso(n) { return '₱' + peso(n); }
+
+/* One tabbed window: header with the milestone's number at the upper right, core PR strip (added by kWin), tabs, body, footer.
+   c = { id, title, sub, pill:[label, value], tabs:[...], tab, V, body(tab), print(tab) -> [[label, fn]] , extra(tab) -> footer html, change(e), click(e) } */
+function k63Form(d, c) {
+  var TAB = c.tab || 0, n = c.tabs.length, O = JSON.stringify(c.V);
+  var w = kWin(c.title + ' · ' + d.pr.PR_No, '', '<span class="v90pmw" id="k63pw"></span><span style="flex:1"></span><span class="v90svw" id="k63sw"></span>'), win = w.querySelector('.kwin');
+  win.classList.add('v48act', 'k62w');
+  var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
+    win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-x aria-label="Close">×</button>'; };
+  var paint = function () { head();
+    w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + (i + 1) + ' · ' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
+    var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
+    $('k63sw').innerHTML = TAB < n - 1 ? '<button type="button" class="btn primary" id="k63sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k63sv">Save</button>'; };
+  var save = function (btn, draft, go) {
+    if (c.before) c.before();
+    if (JSON.stringify(c.V) === O) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; } notify('i', 'Nothing new to save', ''); return; }
+    S.k63Draft = draft ? Date.now() : 0; busy(btn, true, 'Saving…');
+    call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]]).then(function (r) { S.det.assess = r; try { afterAction('assess', r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
+      kClose(); c.reopen(r, go ? Math.min(n - 1, TAB + 1) : TAB); })
+      .catch(function (er) { busy(btn, false); notify('e', "Couldn't save " + d.pr.PR_No, er.message); }); };
+  w.addEventListener('click', function (e) { var t = e.target, b;
+    if ((b = t.closest('[data-k63t]'))) { TAB = +b.dataset.k63t; paint(); return; }
+    if (t.id === 'k63pm') { var pw = t.parentNode, m0 = pw.querySelector('.v90pm'); if (m0) { m0.remove(); return; }
+      var L = c.print(TAB); pw.insertAdjacentHTML('beforeend', '<div class="v90pm">' + L.map(function (x, i) { return '<button type="button" data-k63p="' + i + '">' + esc(x[0]) + '</button>'; }).join('') + '</div>'); pw._L = L; return; }
+    if ((b = t.closest('[data-k63p]'))) { var L2 = b.parentNode.parentNode._L; b.parentNode.remove(); L2[+b.dataset.k63p][1](); return; }
+    if (t.id === 'k63sm') { var sw = t.parentNode, m1 = sw.querySelector('.v90pm'); if (m1) { m1.remove(); return; }
+      sw.insertAdjacentHTML('beforeend', '<div class="v90pm v90pmr"><button type="button" data-k63s="0">Save draft<small>Keep it on this tab</small></button><button type="button" data-k63s="1">Save and go to the next tab<small>' + esc(c.tabs[TAB + 1]) + '</small></button></div>'); return; }
+    if ((b = t.closest('[data-k63s]'))) { var go = b.dataset.k63s === '1'; b.parentNode.remove(); save($('k63sm'), true, go); return; }
+    if (t.id === 'k63sv') { save(t, false, false); return; }
+    if (c.click) c.click(e, paint);
+  });
+  w.addEventListener('change', function (e) { var t = e.target; if (t.dataset.k) { c.V[t.dataset.k] = t.value; setTimeout(paint, 0); return; } if (c.change) c.change(e, paint); });
+  paint();
+  return { w: w, paint: paint };
+}
+function k63Upload(d, files, box, done) { var L = [].slice.call(files || []); if (!L.length) return; var out = [], i = 0;
+  var next = function () { if (i >= L.length) { done(out); return; } var f = L[i++], rd = new FileReader(); box.textContent = 'Uploading ' + f.name + '…';
+    rd.onload = function () { call('savePrFile', S.token, d.pr.PR_No, f.name, f.type || 'application/pdf', String(rd.result).split(',')[1]).then(function (r) { out.push(r); next(); })
+      .catch(function (er) { box.textContent = 'Upload failed: ' + er.message; }); }; rd.readAsDataURL(f); };
+  next(); }
+function k63Copy(txt) { try { navigator.clipboard.writeText(txt); notify('s', 'Copied', ''); } catch (e) { notify('w', "Couldn't copy", 'Select the text and copy it yourself.'); } }
+function k63Pv(title, html, name) { return [['Print preview › Print', function () { v90OpenPv(title, html, function () { printSlip(html); }); }], ['Save PDF', function () { printSlip(html); }], ['Save Word', function () { v5Doc(html, name); }]]; }
+
+/* ---------- ② Request for Price Validation ---------- */
+function k62Items(V, d) { var it = []; try { it = JSON.parse(V.items || '[]') || []; } catch (e) { it = []; }
+  if (!it.length) { var f = (d.rfqForm && d.rfqForm.items) || []; it = f.filter(function (x) { return x && (x.desc || x.qty); }).map(function (x) { return { qty: String(x.qty || ''), unit: String(x.unit || ''), desc: String(x.desc || ''), abc: String(x.abc || x.cost || '') }; }); }
+  if (!it.length) it = [{ qty: '1', unit: 'lot', desc: d.pr.Particulars || '', abc: String(d.pr.ABC || '') }];
+  return it; }
+function k62RpvPaper(d, V, no) { var p = d.pr, it = k62Items(V, d), s = k62Sup(V.supplier) || {};
+  var rows = it.map(function (x) { return '<tr><td style="text-align:center">' + esc(x.qty || '') + '</td><td style="text-align:center">' + esc(x.unit || '') + '</td><td>' + esc(x.desc || '') + '</td><td></td><td></td></tr>'; }).join('');
   return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<p style="text-align:center;margin:10pt 0 2pt"><b style="font-size:14pt">REQUEST FOR PRICE VALIDATION</b><br>' + esc(no || 'RPV-(on save)') + '</p>' +
     '<p>' + (k60Date(V.prepared) || '_______________') + '</p><p><b>' + esc(String(s.rep || '[NAME OF REPRESENTATIVE]').toUpperCase()) + '</b><br>' + esc(s.des || 'Authorized Representative') + '<br><b>' + esc(s.name || '[SUPPLIER]') + '</b><br>' + esc(s.addr || '') + '</p>' +
-    '<p>The PhilHealth Regional Office NCR (PRO NCR) requests the validation of the price of the item(s) below for Direct Acquisition under RA 12009 and its IRR. Please state your best price, sign, and return this form on or before <b>' + (k60Date(V.deadline) || '_______________') + '</b>, together with your PhilGEPS registration and proof of PhilHealth contribution for the latest three (3) months.</p>' +
+    '<p style="text-align:justify">The PhilHealth Regional Office NCR (PRO NCR) requests the validation of the price of the item(s) below for Direct Acquisition under RA 12009 and its IRR. Please state your best price, sign, and return this form from <b>' + (k60Date(V.from) || '__________') + '</b> to <b>' + (k60Date(V.to) || '__________') + '</b>.</p>' +
     '<table class="k60lt"><tr><th style="width:8%">Qty</th><th style="width:10%">Unit</th><th>Description</th><th style="width:16%">Unit price</th><th style="width:16%">Total</th></tr>' + rows + '</table>' +
     '<p style="margin-top:10pt">Approved Budget for the Contract: <b>₱' + peso(p.ABC) + '</b> · PR No. ' + esc(p.PR_No) + '</p><p style="margin-top:26pt"><b>[NAME OF HEAD, PROCUREMENT UNIT]</b><br>Head, Procurement Unit<br>PRO NCR</p>' +
     '<p style="margin-top:18pt">Submitted by: ______________________ &nbsp; Signature: ______________ &nbsp; Date: ____________</p></div>' + k60Ft() + '</div>'; }
+function k62Mail(d, V, no) { var s = k62Sup(V.supplier) || {};
+  return { to: s.email || '', subject: 'Request for Price Validation · ' + (no || 'RPV') + ' · ' + String(d.pr.Particulars || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+    body: 'Dear ' + (s.rep || 'Sir/Madam') + ',\n\nGood day!\n\nPRO NCR requests the validation of the price of the item(s) in the attached Request for Price Validation (' + (no || 'RPV') + ') for PR No. ' + d.pr.PR_No + '. Please fill in your best price, sign, and send it back from ' + (k60Date(V.from) || '') + ' to ' + (k60Date(V.to) || '') + '.\n\nThe technical specifications are attached.\n\nThank you.\n\nProcurement Unit\nPhilHealth Regional Office NCR' }; }
+function k62Proof(d, V, no, m) { return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<p style="text-align:center;margin:10pt 0"><b style="font-size:13pt">PROOF OF SENDING</b><br>' + esc(no) + '</p>' +
+  '<div class="k60dl">' + [['PR No.', d.pr.PR_No], ['To', (V.sentName || '') + ' <' + (V.sentTo || m.to) + '>'], ['Subject', m.subject], ['Sent', V.sentAt || V.sent || ''], ['Sent by', 'KAIROS · ' + (S.user && S.user.name || '')], ['Attachments', V.files || '']].map(function (r) { return '<div><span>' + esc(r[0]) + '</span><span>:</span><span>' + esc(r[1]) + '</span></div>'; }).join('') + '</div></div>' + k60Ft() + '</div>'; }
 
-function k62Rpv(d) {
-  var x = k62M(d, 'price'), V = Object.assign({}, x.values || {}), O = JSON.stringify(V), no = x.docNo || '', ABC = Number(d.pr.ABC) || 0;
-  if (!V.prepared) V.prepared = todayISO();
-  var draw = function () { var a = Number(String(V.amount || '').replace(/[^0-9.]/g, '')) || 0, sup = (S.sup || []).filter(function (s) { return s.id === V.supplier; })[0];
-    return '<div class="k62g">' + k62Row('RPV no.', '<b>' + esc(no || 'given on save') + '</b>', 'Own series, RPV-NCR-YY-####') +
-      k62Row('Identified supplier', '<select data-k="supplier" style="width:100%"><option value="">— choose from the Supplier Directory —</option>' + (S.sup || []).map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === V.supplier ? ' selected' : '') + '>' + esc(s.name) + ' · ' + esc(s.id) + '</option>'; }).join('') + '</select>', sup && sup.email ? esc(sup.email) : '') +
-      k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Date sent', k62Date('sent', V.sent)) + k62Row('Deadline', k62Date('deadline', V.deadline)) +
-      k62Row('Date of quotation', k62Date('quoted', V.quoted), 'The PhilHealth contribution months count back from this date.') +
-      k62Row('Quoted amount', '<input data-k="amount" value="' + esc(V.amount || '') + '" style="width:160px;text-align:right"> ' + (a ? (a > ABC ? '<span class="red">above the ABC</span>' : '<span class="ok">within the ABC</span>') : ''), 'ABC ₱' + peso(ABC)) +
-      k62Row('Signed RPV / quotation', '<label class="k62up"><input type="file" id="k62f" hidden><span id="k62fb">⇪ Choose or drop the signed RPV / quotation</span></label>') +
-      k62Row('Email', '<button type="button" class="btn" id="k62gm">Copy to Gmail</button>') + '</div>'; };
-  var w = k62Win(d, 'Request for Price Validation', 'Direct Acquisition · to the identified supplier', ['RPV no.', no || 'on save'], draw(),
-    '<span class="v90pmw"><button type="button" class="btn" id="k62pr">Print ▾</button></span><span style="flex:1"></span><button type="button" class="btn primary" id="k62sv">Save</button>');
-  var b = w.querySelector('.k62b'), rd = function () { b.innerHTML = draw(); };
-  loadSuppliers().then(rd).catch(function () {});
-  b.addEventListener('change', function (e) { var t = e.target; if (t.dataset.k) { V[t.dataset.k] = t.value; rd(); } if (t.id === 'k62f') k62Upload(d, t, $('k62fb')); });
-  w.addEventListener('click', function (e) { var t = e.target;
-    if (t.id === 'k62pr') { var h = k62RpvPaper(d, V, no); v90OpenPv('Request for Price Validation · PR ' + d.pr.PR_No, h, function () { printSlip(h); }); return; }
-    if (t.id === 'k62gm') { var s = (S.sup || []).filter(function (z) { return z.id === V.supplier; })[0] || {}; window.open('https://mail.google.com/mail/?view=cm&to=' + encodeURIComponent(s.email || '') + '&su=' + encodeURIComponent('Request for Price Validation · ' + d.pr.Particulars) + '&body=' + encodeURIComponent('Good day!\n\nPlease see the attached Request for Price Validation for ' + d.pr.Particulars + ' (PR ' + d.pr.PR_No + '). Kindly return your signed quotation on or before ' + k60Date(V.deadline) + ', with your PhilGEPS registration and proof of PhilHealth contribution for the latest three (3) months.\n\nThank you.'), '_blank'); return; }
-    if (t.id === 'k62sv') { if (JSON.stringify(V) === O) { notify('i', 'Nothing new to save', ''); return; } V.amount = String(Number(String(V.amount || '').replace(/[^0-9.]/g, '')) || ''); k62Save(d, 'price', V, t).then(function (r) { if (r) { kClose(); } }); } }, true);
+function k62Rpv(d, tab) {
+  var x = k62M(d, 'price'), V = Object.assign({}, x.values || {}), no = x.docNo || '', it = k62Items(V, d), mi = it.length > 1, FI = [];
+  if (!V.prepared) V.prepared = todayISO(); if (!V.from) V.from = V.prepared; if (!V.via) V.via = 'KAIROS';
+  var sync = function () { V.items = JSON.stringify(it.filter(function (r) { return r.desc || r.qty; })); };
+  sync();
+  var F = k63Form(d, { id: 'price', title: 'Request for Price Validation', sub: 'Direct Acquisition · milestone 2', pill: ['RPV ref no.', no || 'given on save'], tabs: ['Preparation', 'Send'], tab: tab, V: V, before: sync,
+    reopen: function (r, t) { k62Rpv(r, t); },
+    body: function (t) {
+      if (t === 0) return k62Row('Date prepared', k62Date('prepared', V.prepared)) +
+        k62Row('Period of submission', k62Date('from', V.from) + ' &nbsp;to&nbsp; ' + k62Date('to', V.to)) +
+        k62Row('Items', '<span class="v5seg"><button type="button" data-k62mi="0" class="' + (mi ? '' : 'on') + '">Single item</button><button type="button" data-k62mi="1" class="' + (mi ? 'on' : '') + '">Multiple items</button></span>') +
+        '<label></label><div><table class="k63grid"><tr><th style="width:60px">Qty</th><th style="width:70px">Unit</th><th>Description and technical specifications</th><th style="width:120px;text-align:right">ABC unit cost</th></tr>' +
+        (mi ? it : it.slice(0, 1)).map(function (r, i) { return '<tr>' + ['qty', 'unit', 'desc', 'abc'].map(function (k) { return '<td><input data-k62it="' + i + ':' + k + '" value="' + esc(r[k] || '') + '"' + (k === 'abc' ? ' style="text-align:right"' : '') + '></td>'; }).join('') + '</tr>'; }).join('') +
+        (mi ? '<tr><td colspan="4" class="add" data-k62add="1">+ Add item</td></tr>' : '') + '</table></div>';
+      var k = V.via !== 'Gmail', s = k62Sup(V.supplier), m = k62Mail(d, V, no);
+      return k62Row('Send by', '<span class="v5seg"><button type="button" data-k62via="KAIROS" class="' + (k ? 'on' : '') + '">Send from KAIROS</button><button type="button" data-k62via="Gmail" class="' + (k ? '' : 'on') + '">Copy to Gmail</button></span>') +
+        k62Row('Supplier', '<select data-k="supplier" style="width:100%"><option value="">— choose from the Supplier Directory —</option>' + (S.sup || []).map(function (z) { return '<option value="' + esc(z.id) + '"' + (z.id === V.supplier ? ' selected' : '') + '>' + esc(z.name) + '</option>'; }).join('') + '</select>') +
+        (k ? k62Row('To', '<div class="k63ro">' + esc(s ? (s.email || 'no email in the Supplier Directory') : '—') + '</div>') +
+             k62Row('Attachments', '<label class="k62up"><input type="file" id="k62f" multiple hidden><span id="k62fb">' + (V.files ? esc(V.files) : '⇪ Choose or drop the RFQ and technical specifications') + '</span></label>') +
+             k62Row('', '<button type="button" class="btn" id="k62send">Send</button>' + (V.sentAt ? ' <span class="ok">✓ sent ' + esc(V.sentAt) + '</span>' : ''))
+          : k62Row('Email address', '<div class="k63cp"><div class="k63ro">' + esc(m.to || '—') + '</div><button type="button" class="btn" data-k62cp="to">Copy</button></div>') +
+            k62Row('Subject', '<div class="k63cp"><div class="k63ro">' + esc(m.subject) + '</div><button type="button" class="btn" data-k62cp="subject">Copy</button></div>') +
+            k62Row('Message', '<div class="k63cp"><div class="k63ro">Template message (not shown)</div><button type="button" class="btn" data-k62cp="body">Copy</button></div>')) +
+        k62Row('Date sent', k62Date('sent', V.sent)); },
+    print: function (t) { if (t === 0) return k63Pv('Request for Price Validation · PR ' + d.pr.PR_No, k62RpvPaper(d, V, no), 'RPV ' + (no || d.pr.PR_No));
+      if (V.via !== 'Gmail' && V.sentAt) { var h = k62Proof(d, V, no, k62Mail(d, V, no)); return [['Proof of sending · Print preview › Print', function () { v90OpenPv('Proof of sending · PR ' + d.pr.PR_No, h, function () { printSlip(h); }); }], ['Proof of sending · Save PDF', function () { printSlip(h); }]]; }
+      return null; },
+    click: function (e, paint) { var t = e.target, b;
+      if ((b = t.closest('[data-k62mi]'))) { mi = b.dataset.k62mi === '1'; if (!mi) it = it.slice(0, 1); else if (it.length < 2) it.push({ qty: '', unit: '', desc: '', abc: '' }); sync(); paint(); return; }
+      if (t.closest('[data-k62add]')) { it.push({ qty: '', unit: '', desc: '', abc: '' }); paint(); return; }
+      if ((b = t.closest('[data-k62via]'))) { V.via = b.dataset.k62via; paint(); return; }
+      if ((b = t.closest('[data-k62cp]'))) { k63Copy(k62Mail(d, V, no)[b.dataset.k62cp]); return; }
+      if (t.id === 'k62send') { if (!V.supplier) { notify('w', 'Choose the supplier first', ''); return; } var m = k62Mail(d, V, no); busy(t, true, 'Sending…');
+        call('sendRpvEmail', S.token, d.pr.PR_No, { supplier: V.supplier, subject: m.subject, body: m.body, fileIds: FI.map(function (f) { return f.id; }) }).then(function (r) { busy(t, false);
+          V.sentTo = r.to; V.sentName = r.name; V.sentAt = typeof fmtDT === 'function' ? fmtDT(new Date()) : new Date().toLocaleString(); if (!V.sent) V.sent = todayISO(); notify('s', 'Sent to ' + r.name, r.to); paint(); })
+          .catch(function (er) { busy(t, false); notify('e', "Couldn't send", er.message); }); return; } },
+    change: function (e, paint) { var t = e.target;
+      if (t.dataset.k62it) { var a = t.dataset.k62it.split(':'); it[+a[0]][a[1]] = t.value; sync(); return; }
+      if (t.id === 'k62f') k63Upload(d, t.files, $('k62fb'), function (L) { FI = FI.concat(L); V.files = FI.map(function (f) { return f.name; }).join(', '); paint(); }); } });
+  loadSuppliers().then(function () { F.paint(); }).catch(function () {});
 }
 
-function k62Docs(d) {
-  var x = k62M(d, 'eligibility'), V = Object.assign({}, x.values || {}), O = JSON.stringify(V), q = (k62M(d, 'price').values || {}).quoted, M3 = k62Months(q);
-  var lack = []; try { lack = JSON.parse(V.lack || '[]') || []; } catch (e) { lack = []; }
-  var DOCS = ['PhilGEPS registration'].concat(M3.length ? M3.map(function (m) { return 'Proof of PhilHealth contribution · ' + m; }) : ['Proof of PhilHealth contribution (3 months before the date of quotation)']);
-  var draw = function () { var open = lack.filter(function (z) { return !z.done; }).length;
-    return '<div class="k62g">' + k62Row('Required', '<table class="k62t">' + DOCS.map(function (n) { var L = lack.filter(function (z) { return z.doc === n; })[0]; return '<tr><td>' + esc(n) + '</td><td>' + (L ? (L.done ? '<span class="ok">complied ' + esc(fmtDate(L.done)) + '</span>' : '<span class="red">not yet complied</span>') : '<span class="ok">✓ in</span>') + '</td></tr>'; }).join('') + '</table>', q ? 'Months counted back from the date of quotation (' + esc(fmtDate(q)) + ').' : '<span class="red">Enter the date of quotation in the Request for Price Validation first.</span>') +
-      k62Row('Not yet complied', '<select id="k62lk" style="width:100%"><option value="">— add what is missing —</option>' + DOCS.filter(function (n) { return !lack.some(function (z) { return z.doc === n; }); }).map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('') + '</select>' +
-        (lack.length ? '<table class="k62t">' + lack.map(function (z, i) { return '<tr><td>' + esc(z.doc) + '</td><td>complied <input type="date" data-lk="' + i + '" value="' + esc(z.done || '') + '" style="width:150px"></td><td><a href="#" data-lx="' + i + '">✕</a></td></tr>'; }).join('') + '</table>' : ''), 'Only what is missing. Leave empty if everything is in.') +
-      k62Row('Result', '<select data-k="eresult" style="width:260px"><option value="">— choose —</option>' + ['Complied · proceed to PO / JO', 'Not complied'].map(function (o) { return '<option' + (V.eresult === o ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>' + (open ? ' <span class="red">' + open + ' still missing</span>' : '')) +
-      k62Row('Date complied', k62Date('date', V.date)) + '</div>'; };
-  var w = k62Win(d, 'Documentary requirements', 'Direct Acquisition · from the identified supplier', null, draw(), '<span style="flex:1"></span><button type="button" class="btn primary" id="k62dv">Save</button>');
-  var b = w.querySelector('.k62b'), rd = function () { V.lack = lack.length ? JSON.stringify(lack) : ''; b.innerHTML = draw(); };
-  b.addEventListener('change', function (e) { var t = e.target; if (t.id === 'k62lk' && t.value) { lack.push({ doc: t.value, by: '', done: '' }); rd(); return; }
-    if (t.dataset.lk != null) { lack[+t.dataset.lk].done = t.value; rd(); return; } if (t.dataset.k) { V[t.dataset.k] = t.value; rd(); } });
-  b.addEventListener('click', function (e) { var t = e.target.closest('[data-lx]'); if (t) { e.preventDefault(); lack.splice(+t.dataset.lx, 1); rd(); } });
-  w.addEventListener('click', function (e) { if (e.target.id !== 'k62dv') return; rd();
-    if (/^Complied/.test(V.eresult || '') && lack.some(function (z) { return !z.done; })) { notify('w', 'Something is still missing', 'Enter the date complied for each missing document first.'); return; }
-    if (JSON.stringify(V) === O) { notify('i', 'Nothing new to save', ''); return; }
-    k62Save(d, 'eligibility', V, e.target).then(function (r) { if (r) kClose(); }); }, true);
+/* ---------- ③ Receipt and evaluation ---------- */
+function k63Rev(d) {
+  var x = k62M(d, 'eligibility'), V = Object.assign({}, x.values || {}), ABC = Number(d.pr.ABC) || 0;
+  if (!V.amount) { var q = k62M(d, 'price').values || {}; if (q.amount) V.amount = q.amount; }
+  k63Form(d, { id: 'eligibility', title: 'Receipt and evaluation', sub: 'Direct Acquisition · milestone 3', tabs: ['Receipt and compliance'], V: V,
+    before: function () { V.amount = V.amount ? String(k62Num(V.amount)) : ''; },
+    reopen: function (r) { k63Rev(r); },
+    body: function () { var a = k62Num(V.amount);
+      return k62Row('Date of receipt of quotation', k62Date('received', V.received)) +
+        k62Row('Quoted amount', '<input data-k="amount" value="' + esc(V.amount || '') + '" style="width:160px;text-align:right"> ' + (a ? (a > ABC ? '<span class="red">above the ABC</span>' : '<span class="ok">within the ABC</span>') : '')) +
+        k62Row('Compliance', '<label class="k63ck"><input type="checkbox" id="k63phic"' + (V.phic ? ' checked' : '') + '> PhilHealth contribution</label>') +
+        k62Row('Date received', k62Date('phicdate', V.phicdate)) +
+        k62Row('Result', '<span class="v5seg">' + ['Complied', 'Awaiting compliance'].map(function (o) { return '<button type="button" data-k63r="' + o + '" class="' + (V.eresult === o ? 'on' : '') + '">' + o + '</button>'; }).join('') + '</span>') +
+        k62Row('Date as of', k62Date('asof', V.asof)) +
+        k62Row('Notes', '<textarea data-k="notes" style="width:100%;height:52px">' + esc(V.notes || '') + '</textarea>'); },
+    click: function (e, paint) { var b = e.target.closest('[data-k63r]'); if (b) { V.eresult = b.dataset.k63r; paint(); } },
+    change: function (e) { if (e.target.id === 'k63phic') V.phic = e.target.checked ? 'Complied' : ''; } });
 }
+
+/* ---------- ④ Contract: PO / JO · Tax · Routing ---------- */
+function k63Tax(gross, vat, cls) { var nv = vat === 'NON-VAT', base = nv ? gross : gross / 1.12, er = cls === 'Services' ? 2 : 1, fr = nv ? 3 : 5;
+  var ewt = v5r2(base * er / 100), fv = v5r2(base * fr / 100); return { base: v5r2(base), er: er, fr: fr, ewt: ewt, fvat: fv, less: v5r2(ewt + fv), net: v5r2(gross - ewt - fv), nv: nv }; }
+function k63Facts(d, V, no) { var it = k62Items(k62M(d, 'price').values || {}, d), amt = k62Num(V.amount), tot = it.reduce(function (s, r) { return s + k62Num(r.qty) * k62Num(r.abc); }, 0);
+  var items = it.map(function (r) { var q = k62Num(r.qty) || 1; return { qty: String(r.qty || '1'), unit: r.unit || '', desc: r.desc || '', price: String(tot ? v5r2(k62Num(r.abc) * amt / tot) : v5r2(amt / q)) }; });
+  var F = v5Facts(d, { kind: V.kind, vat: V.vat === 'NON-VAT' ? 'Non-VAT' : 'VAT-registered', amount: V.amount, items: JSON.stringify(items), prepared: V.prepared, poPrepared: V.prepared });
+  var s = k62Sup(V.supplier); if (s) { F.sup = s; F.supName = s.name; }
+  var T = k63Tax(F.gross, V.vat, V.cls); F.er = T.er; F.fr = T.fr; F.ewt = T.ewt; F.fvat = T.fvat; F.less = T.less; F.net = T.net; F.po = no || ''; F.noa = ''; F.rfq = k62M(d, 'price').docNo || F.rfq; return F; }
+function k63Con(d, tab) {
+  var x = k62M(d, 'contract'), V = Object.assign({}, x.values || {}), no = x.docNo || '';
+  var pv = k62M(d, 'price').values || {}, ev = k62M(d, 'eligibility').values || {};
+  if (!V.supplier && pv.supplier) V.supplier = pv.supplier; if (!V.amount && ev.amount) V.amount = ev.amount;
+  if (!V.prepared) V.prepared = todayISO(); if (!V.vat) V.vat = 'VAT'; if (!V.cls) V.cls = /^JO/.test(V.kind || '') ? 'Services' : 'Goods';
+  var F = k63Form(d, { id: 'contract', title: 'Contract', sub: 'Direct Acquisition · milestone 4 · no NOA', tabs: ['PO / JO', 'Tax', 'Routing'], tab: tab, V: V,
+    pill: function () { return ['Contract control no.', no || (V.kind ? 'given on save' : 'given when PO or JO is chosen')]; },
+    reopen: function (r, t) { k63Con(r, t); },
+    body: function (t) { var s = k62Sup(V.supplier), g = k62Num(V.amount);
+      if (t === 0) return k62Row('Contract', '<span class="v5seg">' + [['PO (goods)', 'Purchase Order'], ['JO (services)', 'Job Order']].map(function (o) { return '<button type="button" data-k63k="' + o[0] + '" class="' + (V.kind === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</span>') +
+        k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Winning supplier', '<div class="k63ro">' + esc((s ? s.name : V.supplierName || '—') + (g ? ' · ' + k62Peso(g) : '')) + '</div>');
+      if (t === 1) { var T = k63Tax(g, V.vat, V.cls), r = function (a, b, c2) { return '<tr' + (c2 ? ' class="tot"' : '') + '><td>' + a + '</td><td class="r">' + k62Peso(b) + '</td></tr>'; };
+        return k62Row('Tax', '<select data-k="vat" style="width:200px">' + ['VAT', 'NON-VAT'].map(function (o) { return '<option' + (V.vat === o ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>') +
+          k62Row('Classification', '<select data-k="cls" style="width:200px">' + ['Goods', 'Services'].map(function (o) { return '<option' + (V.cls === o ? ' selected' : '') + '>' + o + '</option>'; }).join('') + '</select>') +
+          '<label></label><div><table class="k63tx"><tr><th>Computation</th><th class="r">Amount</th></tr>' + r('Gross amount', g) + (T.nv ? '' : r('Net of VAT (gross ÷ 1.12)', T.base)) +
+          r(T.er + '% withholding tax (of ' + (T.nv ? 'gross' : 'net of VAT') + ')', T.ewt) + r(T.nv ? '3% percentage tax (of gross)' : '5% VAT withheld (of net of VAT)', T.fvat) + r('Total deductions', T.less) + r('Net amount payable', T.net, 1) + '</table></div>'; }
+      return k62Row('Date signed by the SBAC Head', k62Date('sbac', V.sbac)); },
+    print: function (t) { if (t !== 1) return null; var Fx = k63Facts(d, V, no), h = v5PoPages(Fx), nm = (no || Fx.kind) + ' ' + d.pr.PR_No;
+      return [['Print preview › Print', function () { v90OpenPv(Fx.kind + ' · PR ' + d.pr.PR_No, h, function () { printSlip(h); }); }], ['Save PDF', function () { printSlip(h); }],
+        ['Save Excel', function () { if (!no) { notify('w', 'Save the ' + Fx.kind + ' first', 'The Excel copy carries the confirmed number.'); return; } k60Download(k60PoBook(Fx), nm.replace(/[\\\/:*?"<>|]+/g, ' ') + '.xlsx'); }]]; },
+    click: function (e, paint) { var b = e.target.closest('[data-k63k]'); if (b) { V.kind = b.dataset.k63k; if (!x.values || !x.values.cls) V.cls = /^JO/.test(V.kind) ? 'Services' : 'Goods'; paint(); } } });
+  loadSuppliers().then(function () { F.paint(); }).catch(function () {});
+}
+
 kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view];
-  if (d && d.pr && kTpl(d.pr.Mode) === 'da' && (id === 'price' || id === 'eligibility')) return id === 'price' ? k62Rpv(d) : k62Docs(d);
+  if (d && d.pr && kTpl(d.pr.Mode) === 'da') { if (id === 'price') return k62Rpv(d); if (id === 'eligibility') return k63Rev(d); if (id === 'contract') return k63Con(d); }
   return orig.apply(this, arguments); }; })(kOpenStep);
-kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.pr.Mode) === 'da' && x && (x.id === 'price' || x.id === 'eligibility')) return ''; return orig.apply(this, arguments); }; })(kComboKey);
+kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && kTpl(d.pr.Mode) === 'da' && x && ['price', 'eligibility', 'contract'].indexOf(x.id) >= 0) return ''; return orig.apply(this, arguments); }; })(kComboKey);
+
+/* ============ v128: locked steps (all modes, approved 1 Jan 2027) — a step whose earlier steps are not done yet opens a dialog
+   listing what has to be done first, with a button that goes there. A step already started or done still opens. ============ */
+kOpenStep = (function (orig) { return function (view, id) {
+  try { var d = S.det[view], ms = (d && d.ms) || [], i = -1; ms.forEach(function (x, k) { if (x.id === id) i = k; });
+    if (i > 0) { var x = ms[i], lane = x.lane || 'proc', started = x.done || x.docNo || Object.keys(x.values || {}).some(function (k) { return String(x.values[k] || '').trim() !== ''; });
+      var pre = started ? [] : ms.slice(0, i).filter(function (y) { return (y.lane || 'proc') === lane && y.applicable !== false && !y.done; });
+      if (pre.length) { ask({ tone: 'a', title: "You can't open this step yet", sub: x.name + ' · finish these first:', msg: '<ul class="k63ul">' + pre.map(function (y) { return '<li>' + esc(y.name) + '</li>'; }).join('') + '</ul>', ok: 'Go to: ' + pre[0].name + ' ▶', cancel: 'Close' })
+          .then(function (ok) { if (ok) orig.call(null, view, pre[0].id); }); return; } } } catch (e) { console.log('lock', e); }
+  return orig.apply(this, arguments); }; })(kOpenStep);
 
 </script>
 <script>/* KAIROS on Firebase · More ▾ › Data and backup (admin) */
