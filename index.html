@@ -980,7 +980,7 @@ function putMsDate_(r, stepId, key, date, u, at) {                       // the 
   if (!key) return;
   if (stepId === 'spaf') { spafDate_(r, key, date, u, at); return; }
   var v = msValues_(r.PR_No, stepId); v[key] = date;
-  putMilestone_(r, stepId, v, u, at);
+  ROUTE_WRITE_ = true; try { putMilestone_(r, stepId, v, u, at); } finally { ROUTE_WRITE_ = false; }
 }
 /* Processor (or Post-procurement) hands papers to the RP for release. */
 function handToRP(token, prNo, stepId, idx, note) {
@@ -2403,6 +2403,7 @@ function putMilestone_(r, stepId, values, u, at) {
   if (!st) throw new Error('This milestone is not part of the ' + r.Mode + ' process.');
   values = values || {};
   var clean = {}, lastDate = '', lastLabel = '', prevD = jsonOf_((msRows_(r.PR_No)[stepId] || {}).Data), tdy = today_();
+  (!ROUTE_WRITE_ && ROUTED_.indexOf(stepId) >= 0 ? (TRAN[stepId] || []) : []).forEach(function (T) { [T.out, T.back].forEach(function (k) { if (k) values[k] = prevD[k] || ''; }); });   // v131b: only the routing fills these
   var trS = tab_(TAB.tr) ? (byPr_(TAB.tr)[r.PR_No] || []) : []; (TRAN[stepId] || []).forEach(function (T, i) { if (!trS.some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; })) return; [T.out, T.back].forEach(function (k) { if (k && (values[k] === undefined || values[k] === '') && prevD[k]) values[k] = prevD[k]; }); });
   st.fields.forEach(function (f) {
     var v = values[f.key]; v = v === undefined || v === null ? '' : String(v).trim();
@@ -4423,6 +4424,9 @@ function sendRpvEmail(token, prNo, m) {
   log_(u.name, prNo, 'RPV emailed', s.name + ' <' + to + '>');
   return { to: to, name: s.name, at: now_(), files: att.length };
 }
+
+var ROUTED_ = ['bacp', 'twg', 'noa', 'recommend', 'legal', 'contract', 'ntp', 'award', 'bur'];
+var ROUTE_WRITE_ = false;
 
 /* ===== KAIROS on Firebase: small server additions (appended to Code.gs) ===== */
 statusBase_ = function () { return location.origin + location.pathname; };
