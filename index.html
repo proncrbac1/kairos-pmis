@@ -942,8 +942,10 @@ var TRAN = {
   deliv: [{ doc: 'Documents for delivery', to: 'End-user', out: 'turnover', back: 'back_', rt: 1, need: ['advised'] }],
   coatx: [{ doc: 'Procurement documents', to: 'COA', out: 'date', back: 'back_', rt: 1, need: ['prepared', 'signed'] }],
   impl: [{ doc: 'Endorsement for implementation and payment', to: 'PSMU or end-user', out: 'date', back: 'back_', rt: 1, need: ['to', 'mdate'] }],
-  spaf: [{ doc: 'Signed SPAF and endorsement letter', to: 'End-user', out: 'released', back: 'returned' },
-         { doc: 'Notice of cancellation and PR papers', to: 'End-user', out: '' }]   // v90g: idx 1 only when the end-user cancels
+  spaf: [{ doc: 'Signed SPAF, sample and endorsement', docFt: 'Endorsement and Food Tasting Evaluation Form', to: 'End-user', out: 'released', back: 'returned' },
+         { doc: 'Notice of cancellation and PR papers', to: 'End-user', out: '' },   // v90g: idx 1 only on PRs cancelled before v156
+         { doc: 'Letter to the end-user (RFQ round 2)', to: 'End-user', out: 'rsent', back: 'rback' }],   // v156: routed; RFQ round 2 opens when it is back
+  cancel: [{ doc: 'Notice of cancellation and PR papers', to: 'End-user', out: 'released', back: 'back_', rt: 1, need: ['ok'] }]   // v156: a milestone of its own
 };
 function trTab_() {
   var ss = SpreadsheetApp.getActive();
@@ -960,13 +962,15 @@ function papersBack_() {
 /* v35: the processor picks up papers by doing their next action on the PR (or "Got it"). Logged once per paper. */
 function pickUp_(prNo, u, how) {
   if (!tab_(TAB.tr)) return 0; trTab_();
-  var n = 0, at = now_();
+  var n = 0, at = now_(), letter = 0;
   rows_(TAB.tr).forEach(function (t) {
     if (t.PR_No !== prNo || t.State !== 'done' || !t.Back_To || t.Picked_At) return;
     if (String(t.Back_To).toLowerCase() !== String(u.name).toLowerCase() && !isAdmin_(u.roles)) return;
     putRow_(TAB.tr, t._row, { Picked_At: at, Picked_By: u.name, Picked_How: String(how || '').slice(0, 120) });
     log_(u.name, prNo, 'Papers picked up', t.Document + ' back from ' + t.To_Office + ' · ' + how); n++;
+    if (t.Step_Id === 'spaf' && Number(t.Idx) === 2 && t.Back_Kind !== 'correction') letter = 1;
   });
+  if (letter) spafLetterBack_(prNo, u, at);
   if (n) setCustody_(prNo);
   return n;
 }
@@ -981,7 +985,7 @@ function custodyOf_(r) {
   var wait = trOf_(r.PR_No).filter(function (t) { return t.State === 'done' && t.Back_To && !t.Picked_At; });
   if (wait.length && !open.length) return wait[0].Fwd_At ? 'Forwarded to ' + wait[0].Back_To + ' · to receive' : 'RP · back, for ' + wait[0].Back_To;
   if (open.length) { var t = open[open.length - 1]; return t.To_Office + ' · out since ' + String(t.Released_At).slice(0, 10); }
-  if (r.Status === ST.CANC) return 'End-user';   // v90g: cancelled PRs go back to the end-user
+  if (r.Status === ST.CANC) { var cx = cancelRow_(r.PR_No); if (cx && cx.ok === 'Yes' && !trOf_(r.PR_No).some(function (t) { return t.Step_Id === 'cancel' && t.Back_Kind !== 'correction'; })) return r.Processor || 'RP'; return 'End-user'; }   // v90g: cancelled PRs go back to the end-user
   return r.Processed_At && r.Post_Next ? r.Processor : (r.Processor || 'RP');
 }
 function setCustody_(prNo) { var r = findPR_(prNo); if (r) putRow_(TAB.reg, r._row, { Custody: custodyOf_(r) }); }
@@ -989,6 +993,7 @@ function msValues_(prNo, stepId) { var m = msRows_(prNo)[stepId]; return m ? jso
 function putMsDate_(r, stepId, key, date, u, at) {                       // the RP's release / receipt fills the milestone date
   if (!key || key === 'back_') return;
   if (stepId === 'spaf') { spafDate_(r, key, date, u, at); return; }
+  if (stepId === 'cancel') { var cm = msRows_(r.PR_No).cancel, cd = jsonOf_(cm.Data); cd[key] = date; putRow_(TAB.ms, cm._row, { Data: JSON.stringify(cd) }); return; }
   var v = msValues_(r.PR_No, stepId); v[key] = date;
   ROUTE_WRITE_ = true; try { putMilestone_(r, stepId, v, u, at); } finally { ROUTE_WRITE_ = false; }
 }
@@ -1000,6 +1005,7 @@ function handToRP(token, prNo, stepId, idx, note) {
     var post = stepId === 'coatx' || stepId === 'impl', u = post ? authPost_(token) : authProc_(token, r);
     if (trOf_(prNo).some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === Number(idx) && t.State !== 'done'; })) throw new Error(T.doc + ' is already with the RP or out.');
     routeReady_(r, stepId, idx);
+    if (T.docFt && msValues_(prNo, stepId).kind === 'ft') T = Object.assign({}, T, { doc: T.docFt });
     var at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     addRow_(TAB.tr, { Id: newToken_().slice(0, 10), PR_No: prNo, Step_Id: stepId, Idx: String(idx), Document: T.doc, To_Office: T.to, Handed_By: u.name, Handed_At: at, State: 'rp', Note: note });
@@ -1130,8 +1136,9 @@ function full_(r) {
     docs: docsOf_(r.PR_No),
     template: templateOf_(r.Mode),
     rfqSup: rfqSupOf_(r.PR_No),
-    ms: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 ? msState_(r) : [],
-    memo: r.Status === ST.PROC || r.Status === ST.DONE ? memoNames_(r) : null,
+    ms: (function () { var cm = cancelMs_(r); return [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cm ? msState_(r).concat(cm ? [cm] : []) : []; })(),
+    cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelLate_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
+    memo: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cancelRow_(r.PR_No) ? memoNames_(r) : null,
     tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '' }; }) : [],
     tran: TRAN,
     rfqForm: rfqFormOf_(r.PR_No),
@@ -2090,6 +2097,7 @@ var MS = {
         ['awardPosting', 'PhilGEPS posting of award', 'Award and contract', FS.PGAWARD, { cond: 'pgaward' }]].concat(TAILS),
   da: [['price', 'Request for Price Validation', 'Procurement', FS.RPV2, { series: 'RPV' }],
        ['eligibility', 'Receipt and evaluation', 'Procurement', FS.DAREV],
+       ['spaf', 'Pre-Award Technical Verification', 'Procurement', FS.SPAFS, { cond: 'spaf' }],
        ['contract', 'Contract', 'Contract', FS.DACON, { series: 'POJO', copy: { from: 'price', map: { supplier: 'supplier' } }, note: 'No NOA for Direct Acquisition.' }],
        ['bur', 'PO / JO to the end-user (BUR / CAF)', 'Award and contract', FS.FUNDEU],
        ['issue', 'PO / JO issued to supplier and conformed', 'Award and contract', FS.ISSUE]].concat(TAILS),
@@ -2270,17 +2278,22 @@ function msState_(r) {
    v21: Next_Step is the processor's next (procurement, then delivery). Processed_At = procurement done (conforme).
    Post_Next / Post_Since / Post_Done_At = the post-procurement lane. Completed when every lane is done. */
 function refreshNext_(r, at, extra) {
+  if (r.Status === ST.CANC) {   // v156: a cancelled PR opens no milestone; only its own notice is followed to the end
+    var cq = cancelRow_(r.PR_No), co = Object.assign({}, extra || {}), cd = cancelDone_(r, cq); co.Next_Step = cq && cq.ok === 'Yes' && !cd ? CANCEL_NAME_ : ''; co.Waiting_For = '';
+    if (cq && cd && cq._m.Done !== 'Yes') putRow_(TAB.ms, cq._m._row, { Done: 'Yes', Done_At: at });
+    putRow_(TAB.reg, r._row, co); return Object.assign({}, r, co);
+  }
   var st = msState_(r), A = st.filter(function (x) { return x.applicable; });
   var lane = function (n) { return A.filter(function (x) { return (x.lane || 'proc') === n && !x.done; }); };
   var procO = lane('proc'), delO = lane('deliv'), postO = lane('post');
   var mineO = procO.length ? procO : delO;
-  var next = mineO.length ? mineO[0].name : '';
+  var next = mineO.length ? mineO[0].name : '', wc = !!msValues_(r.PR_No, 'spaf').waitCancel && !!cancelMs_(r); if (wc) next = CANCEL_NAME_;
   var o = Object.assign({}, extra || {}), wait = '';
   if (mineO.length) {                                                 // partly saved: name the first thing still missing
     var cur = mineO[0], v = cur.values || {};
     var filled = cur.fields.some(function (f) { return f.type !== 'auto' && f.type !== 'calc' && v[f.key] !== undefined && String(v[f.key]).trim() !== ''; });
     var miss = cur.fields.filter(function (f) { return f.type !== 'auto' && !optional_(f) && fieldOn_(f, v) && (v[f.key] === undefined || String(v[f.key]).trim() === ''); })[0];
-    if (filled && miss) wait = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, '');
+    if (filled && miss && !wc) wait = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, '');
   }
   if (next !== r.Next_Step) { o.Next_Step = next; o.Step_Since = at; }
   if (wait !== String(r.Waiting_For || '')) o.Waiting_For = wait;
@@ -3300,7 +3313,7 @@ function sendTransmittal(token, prNo, m) {
   var o = { to: to, subject: subject, body: body, name: 'Procurement Unit, PRO NCR', attachments: att }, cc = ccList_(m.cc); if (cc) o.cc = cc;
   MailApp.sendEmail(o);
   var at = now_();
-  log_(u.name, prNo, m.kind === 'spafeu' ? 'Signed SPAF emailed to end-user' : m.kind === 'snod' ? 'SNOD emailed' : m.kind === 'bur' ? 'Approved copies emailed to end-user' : 'Transmittal emailed', to + (cc ? ' · cc ' + cc : '') + ' · ' + att.map(function (b) { return b.getName(); }).join(', '));
+  log_(u.name, prNo, m.kind === 'tv' ? 'Technical verification sent to supplier' : m.kind === 'ns' ? 'Notice sent to supplier' : m.kind === 'spafeu' ? 'Signed SPAF emailed to end-user' : m.kind === 'snod' ? 'SNOD emailed' : m.kind === 'bur' ? 'Approved copies emailed to end-user' : 'Transmittal emailed', to + (cc ? ' · cc ' + cc : '') + ' · ' + att.map(function (b) { return b.getName(); }).join(', '));
   return { at: at, to: to, cc: cc, files: att.map(function (b) { return b.getName(); }), pr: full_(findPR_(prNo)) };
 }
 
@@ -4355,92 +4368,171 @@ function spafRound2_(r, reason, u, at) {
   log_(u.name, prNo, 'Canvass failed · Round 2', reason);
 }
 function spafTrips_(prNo) { return trOf_(prNo).filter(function (t) { return t.Step_Id === 'spaf' && Number(t.Idx) === 0; }).length; }
+/* ============ v156: Pre-Award Technical Verification (SPAF / food tasting), its cycles, and the cancellation, per the approved mockup v156 ============
+   A cycle is closed here, never in the browser. Failed: same supplier again → the next cycle at once · next supplier / new price validation → after the notice is sent
+   · RFQ round 2 → after the letter is Received from RP · cancel → the Cancellation of procurement milestone. Cycles of older versions (no v3) keep their own, lighter rules. */
+SERIES.FT = { re: /^FT-NCR-(\d{2})-(\d{3})$/, make: function (k, n) { return 'FT-NCR-' + k + '-' + pad_(n, 3); }, key: function (d) { return d.slice(2, 4); }, note: 'Last Food Tasting Evaluation Form number. Resets every year.' };
+/* what this cycle still needs: before its papers go out (out = 1), or to be finished */
+function spafMiss_(kind, c, out) {
+  var ft = kind === 'ft', L = [], n = function (k, l) { if (!String(c[k] || '').trim()) L.push(l); };
+  if (c.v3) { n('requested', 'Date prepared'); if (ft) { n('tasting', 'Date of food tasting'); n('time', 'Time'); n('venue', 'Venue of the food tasting'); n('menuSet', 'Menu set'); } else n('due', 'Sample to submit by');
+    n('sent', 'Date sent to supplier'); if (!ft) n('received', 'Date sample and signed SPAF received'); n('evalBy', 'Evaluators'); }
+  else if (out && !(c.v2 ? c.elNo : c.received)) L.push('Date sample and signed SPAF received');
+  if (out) return L;
+  if (!c.returned && c.how !== 'email') L.push('Received from RP · ' + (ft ? 'Endorsement and Food Tasting Evaluation Form' : 'Signed SPAF, sample and endorsement'));
+  n('evaluated', 'Date evaluated'); n('result', 'Result');
+  if (c.result === 'Failed') { n('decision', 'End-user’s decision'); if (c.decision === 'next' || c.decision === 'rpv') n('nsent', 'Date sent to supplier (notice)'); if (c.decision === 'rfq2') { n('rprep', 'Date prepared (letter to the end-user)'); if (!c.decided) L.push('Received from RP · Letter to the end-user (RFQ round 2)'); } }
+  return L;
+}
+function spafReadyR2_(r) {   // round 2, or the new price validation, is far enough for the next cycle
+  var M = {}; msState_(r).forEach(function (x) { M[x.id] = x; });
+  return templateOf_(r.Mode) === 'da' ? !!(M.price && M.price.done && M.eligibility && M.eligibility.done) : !!(M.abstract && M.abstract.done && M.eligibility && M.eligibility.done);
+}
+spafOf_ = function (prNo) { var m = msRows_(prNo).spaf; if (!m) return null; var d = jsonOf_(m.Data), c = (d.cycles || [])[(d.cycles || []).length - 1]; d.no = m.Doc_No || ''; if (!c) return d;
+  var r = findPR_(prNo), rd = canvassInfo_(r).round;
+  d.miss = spafMiss_(d.kind, c); d.need = spafMiss_(d.kind, c, 1); d.ready = !d.need.length && (!!c.elNo || !c.v2); d.lready = c.decision === 'rfq2' && !!c.rlNo && !!c.rprep && !c.decided;
+  d.nx = templateOf_(r.Mode) === 'da' ? null : spafNextSup_(r, d.cycles, Number(c.round) || 1); d.rd = rd; d.again = (d.waitR2 || d.waitRpv) && spafReadyR2_(r); return d; };
+spafDate_ = function (r, key, date, u, at) {
+  var m = msRows_(r.PR_No).spaf; if (!m) return; var d = jsonOf_(m.Data), L = d.cycles || [], c = L[L.length - 1]; if (!c) return;
+  c[key] = date; putRow_(TAB.ms, m._row, { Data: JSON.stringify(d) }); };
+function spafPut_(r, m, data, u, at, msg) {
+  var last = data.cycles[data.cycles.length - 1], js = JSON.stringify(data); if (js.length > 45000) throw new Error('The technical verification record is too long. Shorten the findings.');
+  var row = { PR_No: r.PR_No, Step_Id: 'spaf', Step: 'Pre-Award Technical Verification', Doc_No: last.no || (m && m.Doc_No) || '', Data: js, Done: data.closed ? 'Yes' : 'No', Done_At: data.closed ? (m && m.Done === 'Yes' ? m.Done_At : at) : '' };
+  if (m) putRow_(TAB.ms, m._row, row); else addRow_(TAB.ms, Object.assign({ Started_At: at }, row));
+  putRow_(TAB.reg, findPR_(r.PR_No)._row, { Updated_By: u.name, Updated_At: at });
+  log_(u.name, r.PR_No, m ? 'Technical verification updated' : 'Technical verification opened', (last.no || '') + ' · cycle ' + data.cycles.length + (msg ? ' · ' + msg : ''));
+}
+/* the award must not keep the failed supplier while a new round or a new price validation is on */
+function spafClearAward_(r, u, at) { ['award', 'contract'].forEach(function (k) { var m = msRows_(r.PR_No)[k]; if (!m) return; var d = jsonOf_(m.Data); if (!d.supplier) return;
+  d.prevWinners = (d.prevWinners || []).concat([{ supplier: d.supplier, supplierName: d.supplierName || '', amount: d.amount || '', until: at, why: 'failed the technical verification' }]).slice(-6); d.supplier = ''; d.supplierName = ''; d.amount = ''; putRow_(TAB.ms, m._row, { Data: JSON.stringify(d), Done: 'No', Done_At: '' }); }); }
+spafRound2_ = (function (orig) { return function (r, reason, u, at) {
+  var q = msRows_(r.PR_No).rfqs, v = q ? jsonOf_(q.Data) : null; orig(r, reason, u, at);
+  if (q) { var r1 = msRows_(r.PR_No).round1, a = jsonOf_(r1.Data); a.rfqs = Object.assign({}, v, { _no: q.Doc_No || '' }); a.remarks = reason; putRow_(TAB.ms, r1._row, { Data: JSON.stringify(a) });
+    putRow_(TAB.ms, q._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: v.items || '', venues: v.venues || '', via: v.via || '', round: '2', prevNo: q.Doc_No || '', prevSent: v.sent || '' }) }); }
+  spafClearAward_(r, u, at); }; })(spafRound2_);
+/* DA: the failed supplier's price validation and evaluation are kept in a row "rpv1", "rpv2"…; the step opens again for another supplier */
+function spafRpv_(r, c, u, at) {
+  var rows = msRows_(r.PR_No), n = 1; while (rows['rpv' + n]) n++; var P = rows.price ? jsonOf_(rows.price.Data) : {}, no = rows.price ? rows.price.Doc_No || '' : '';
+  addRow_(TAB.ms, { PR_No: r.PR_No, Step_Id: 'rpv' + n, Step: 'Request for Price Validation (earlier supplier)', Doc_No: '', Data: JSON.stringify({ at: at, by: u.name, no: no, supplier: c.supplier, supplierName: c.supplierName || '', price: P, eligibility: rows.eligibility ? jsonOf_(rows.eligibility.Data) : {} }), Done: 'Yes', Started_At: at, Done_At: at });
+  if (rows.price) putRow_(TAB.ms, rows.price._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ items: P.items || '', via: P.via || '' }) });
+  if (rows.eligibility) putRow_(TAB.ms, rows.eligibility._row, { Data: '', Done: 'No', Done_At: '' });
+  spafClearAward_(r, u, at);
+  log_(u.name, r.PR_No, 'New Request for Price Validation', (c.supplierName || 'The supplier') + ' did not pass the technical verification' + (no ? ' · ' + no + ' stays on the record' : ''));
+}
+function rpvOld_(prNo) { var rows = msRows_(prNo), L = [], n = 1; while (rows['rpv' + n]) { var d = jsonOf_(rows['rpv' + n].Data); L.push({ no: d.no || '', name: d.supplierName || '' }); n++; } return L; }
+function spafNo_(kind, d) { var k = kind === 'ft' ? 'FT' : 'SPAF'; return takeSeries_(k, String(d || today_()).slice(2, 4), SERIES[k]); }
+function spafFresh_(L, o) { return Object.assign({ v2: true, v3: true, type: L.type || '', evalBy: '', ck: (L.ck || []).map(function (x) { return { v: x && x.v === 'na' ? 'na' : '' }; }), requested: '', received: '', result: '', remarks: '' }, o); }
 function saveSpaf(token, prNo, rec, note) {
   return withLock_(function () {
     var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.');
-    var u = authProc_(token, r), at = now_(), tdy = today_(), yy = tdy.slice(2, 4);
+    var u = authProc_(token, r), at = now_(), tdy = today_(), yy = tdy.slice(2, 4), tpl = templateOf_(r.Mode), da = tpl === 'da';
     if (r.Status !== ST.PROC && r.Status !== ST.DONE) throw new Error('The technical verification is for a PR in process (status: ' + r.Status + ').');
-    rec = rec || {}; var cycles = Array.isArray(rec.cycles) ? rec.cycles.slice(0, 30) : [];
-    if (!cycles.length) throw new Error('Enter the sample details first.');
-    var m = msRows_(prNo).spaf, old = m ? jsonOf_(m.Data) : {}, oldC = old.cycles || [], round = canvassInfo_(r).round;
-    if (oldC.length && cycles.length < oldC.length) throw new Error('Earlier attempts cannot be removed.');
-    if (oldC.length && cycles.length > oldC.length && !old.waitR2) cycles = cycles.slice(0, oldC.length);   // new cycles are made here, not in the browser
-    var DK = ['requested', 'received', 'evaluated', 'euEmailed', 'backDate', 'notified', 'pulledOut', 'priceAsOf'];
-    var SK = ['released', 'returned', 'no', 'elNo', 'nsNo', 'rlNo', 'ncNo', 'decided', 'decidedAt', 'round', 'result0'];
-    cycles.forEach(function (c, i) { var o = oldC[i] || null;
-      DK.forEach(function (k) { var v = String(c[k] || ''); if (!v) return; okDate_(v, 'SPAF ' + k);
-        if (v > tdy && v !== String((o || {})[k] || '')) throw new Error('Attempt ' + (i + 1) + ': dates cannot be in the future (today is ' + tdy + ').'); });
-      if (c.requested && c.received && c.received < c.requested) throw new Error('Attempt ' + (i + 1) + ': the signed SPAF cannot be received before it was sent.');
-      if (c.received && c.euEmailed && c.euEmailed < c.received) throw new Error('Attempt ' + (i + 1) + ': the copy cannot be emailed to the end-user before the signed SPAF was received.');
-      SK.forEach(function (k) { if (o && o[k] !== undefined) c[k] = o[k]; else delete c[k]; });
-      if (!o) c.v2 = true; else if (o.v2) c.v2 = true;   // v153: the routed way, always
-      if (o && (o.decided || old.closed)) { c.result = o.result || ''; c.decision = o.decision || ''; }
-      if (!c.round) c.round = round;
-      if (!c.no) { var pv = cycles[i - 1]; c.no = pv && pv.no && pv.supplier === c.supplier && (Number(pv.round) || 1) === (Number(c.round) || 1) ? pv.no : (i === 0 && m && m.Doc_No ? m.Doc_No : takeSeries_('SPAF', String(c.requested || tdy).slice(2, 4), SERIES.SPAF)); }
-      if (c.elWant && !c.elNo) c.elNo = takeSeries_('ELSPAF', yy, SERIES.ELSPAF);
-      delete c.elWant;
-      ['remarks', 'reason', 'docName', 'docUrl', 'scanName', 'desc'].forEach(function (k) { if (c[k] != null) c[k] = String(c[k]).slice(0, 1500); });
-    });
-    var data = { kind: rec.kind === 'ft' ? 'ft' : 'spaf', stage: 'pre', cycles: cycles, closed: !!old.closed, outcome: old.outcome || '',
-                 waitR2: !!old.waitR2 && cycles.length === oldC.length, cancelled: !!old.cancelled, v2: true };
-    var L = cycles[cycles.length - 1], li = cycles.length - 1, oL = oldC[li] || {}, logs = [], issued = '', cancel = null;
-    var needBack = function () {
-      if (!L.v2) return;
-      if (spafTrips_(prNo) < cycles.length) throw new Error('Route the signed SPAF and the endorsement letter to the end-user first (Routing tab), then save the result.');
-      if (L.how === 'email') { if (!L.backDate) throw new Error('Enter the date the result was emailed back.'); }
-      else if (!L.returned) throw new Error('The hard copy is not back yet. If the end-user emailed the result, choose "Email" and enter the date.');
-    };
-    var att = function () { var n = 0; cycles.forEach(function (c) { if (c.supplier === L.supplier && (Number(c.round) || 1) === (Number(L.round) || 1)) n++; }); return n; };
-    if (!old.closed && L.result === 'Passed' && oL.result !== 'Passed') {
-      needBack();
-      data.closed = true; data.outcome = 'Passed · ' + (L.supplier !== cycles[0].supplier ? (L.supplierName || 'next supplier') + ' · attempt ' + att() : 'attempt ' + att());
-      logs.push('passed · ' + (L.supplierName || ''));
-    } else if (!old.closed && L.result === 'Failed' && L.decision && !oL.decided) {
-      needBack();
-      var dec = L.decision, nxt = spafNextSup_(r, cycles, Number(L.round) || 1), base = { v2: true, type: L.type, desc: L.desc, ck: (L.ck || []).map(function () { return { v: '' }; }), requested: '', received: '', result: '', remarks: '' };
-      if (dec === 'again') {
-        cycles.push(Object.assign({}, base, { supplier: L.supplier, supplierName: L.supplierName, rank: L.rank, price: L.price, round: L.round, no: L.no }));
-        logs.push('failed · the end-user asked for a new sample from ' + (L.supplierName || 'the same supplier') + ' (attempt ' + (att() + 1) + ')');
-      } else if (dec === 'next') {
-        if (!nxt) throw new Error('There is no other quotation within the ABC. Choose RFQ round 2 or cancel.');
-        L.nsNo = takeSeries_('NS', yy, SERIES.NS); issued = L.nsNo;
-        spafWinner_(r, nxt, u, at);
-        cycles.push(Object.assign({}, base, { supplier: nxt.id, supplierName: nxt.name || '', rank: 'Next lowest', price: nxt.amount || '', round: L.round }));
-        logs.push('failed · next supplier ' + (nxt.name || '') + ' · notice to ' + (L.supplierName || 'the supplier') + ' ' + L.nsNo);
-      } else if (dec === 'rfq2') {
-        if (nxt) throw new Error('There is another quotation within the ABC (' + (nxt.name || '') + '). Move to the next supplier instead.');
-        spafRound2_(r, 'Single quotation failed the technical verification (' + (L.supplierName || '') + ')', u, at);
-        L.rlNo = takeSeries_('RL', yy, SERIES.RL); issued = L.rlNo; data.waitR2 = true;
-        logs.push('failed · no other supplier · RFQ round 2 · letter to the end-user ' + L.rlNo);
-      } else if (dec === 'cancel') {
-        if (!String(L.reason || '').trim()) throw new Error('Write the reason for the cancellation.');
-        if (!L.docUrl) throw new Error("Upload the end-user's supporting document first.");
-        L.ncNo = takeSeries_('NC', yy, SERIES.NC); issued = L.ncNo; data.closed = true; data.cancelled = true; data.outcome = 'Failed · procurement cancelled';
-        cancel = String(L.reason).trim().slice(0, 300);
-        logs.push('failed · the end-user cancelled the procurement · ' + L.ncNo + ' · ' + cancel);
-      } else throw new Error('Choose what the end-user decided.');
-      L.decided = true; L.decidedAt = at;
+    rec = rec || {}; var inc = Array.isArray(rec.cycles) ? rec.cycles : [], m = msRows_(prNo).spaf, old = m ? jsonOf_(m.Data) : {}, oldC = old.cycles || [];
+    if (!m && tpl !== 'svp' && !da) throw new Error('The technical verification is for SVP and Direct Acquisition.');
+    if (!inc.length) throw new Error('Enter the sample details first.');
+    if (old.closed) throw new Error('This technical verification is already finished (' + (old.outcome || 'closed') + ').');
+    if (inc.length < oldC.length) throw new Error('Earlier cycles cannot be removed.');
+    var wait = !!(old.waitR2 || old.waitRpv), fresh = !oldC.length || (wait && inc.length > oldC.length), kind = oldC.length ? (old.kind === 'ft' ? 'ft' : 'spaf') : rec.kind === 'ft' ? 'ft' : 'spaf', ft = kind === 'ft';
+    if (wait && !fresh) throw new Error(old.waitRpv ? 'Finish the new Request for Price Validation first.' : 'Finish RFQ round 2 first.');
+    if (wait && !spafReadyR2_(r)) throw new Error(old.waitRpv ? 'Finish the receipt and evaluation of the new supplier first.' : 'Finish the abstract of canvass of round 2 first.');
+    var o = fresh ? null : oldC[oldC.length - 1], L = JSON.parse(JSON.stringify(inc[fresh ? oldC.length : oldC.length - 1])), prev = fresh ? oldC[oldC.length - 1] : oldC[oldC.length - 2];
+    if (!L.supplier) throw new Error('Choose the supplier first: finish the canvass or the price validation.');
+    ['released', 'returned', 'rsent', 'rback', 'no', 'elNo', 'nsNo', 'rlNo', 'ncNo', 'decided', 'decidedAt', 'round'].forEach(function (k) { if (o && o[k] !== undefined) L[k] = o[k]; else delete L[k]; });
+    L.v2 = true; if (fresh) L.v3 = true; if (!L.round) L.round = canvassInfo_(r).round;
+    if (o) { L.supplier = o.supplier; L.supplierName = o.supplierName; }
+    var LB = { requested: 'Date prepared', sent: 'Date sent to supplier', received: 'Date sample and signed SPAF received', evaluated: 'Date evaluated', nsent: 'Date sent to supplier (notice)', rprep: 'Date prepared (letter)', due: 'Sample to submit by', tasting: 'Date of food tasting' };
+    Object.keys(LB).forEach(function (k) { var v = String(L[k] || ''); if (!v) return; okDate_(v, LB[k]); if (k !== 'due' && k !== 'tasting' && L.v3 && v > tdy && v !== String((o || {})[k] || '')) throw new Error('"' + LB[k] + '" cannot be a future date (today is ' + tdy + ').'); });
+    var ord = function (a, b) { if (L.v3 && L[a] && L[b] && L[b] < L[a]) throw new Error('"' + LB[b] + '" cannot be before "' + LB[a] + '".'); };
+    ord('requested', 'sent'); ord('requested', ft ? 'tasting' : 'due'); ord('sent', 'received'); ord(ft ? 'tasting' : 'received', 'evaluated'); ord('evaluated', 'nsent'); ord('evaluated', 'rprep');
+    ['remarks', 'scanName', 'supScan', 'venue', 'time', 'evalBy', 'desc'].forEach(function (k) { if (L[k] != null) L[k] = String(L[k]).slice(0, k === 'remarks' ? 1500 : 300); });
+    if (L.result && ['Passed', 'Failed'].indexOf(L.result) < 0) throw new Error('Choose Passed or Failed.');
+    if (L.result && !L.returned && L.how !== 'email') throw new Error('The papers are still out. Press "Received from RP" first, then save the result.');
+    if (L.result !== 'Failed') delete L.decision;
+    if (!L.no) L.no = prev && prev.no && prev.supplier === L.supplier && (Number(prev.round) || 1) === (Number(L.round) || 1) ? prev.no : spafNo_(kind, L.requested);
+    if (!L.elNo && !spafMiss_(kind, L, 1).length) L.elNo = takeSeries_('ELSPAF', yy, SERIES.ELSPAF);
+    var cycles = oldC.slice(0, fresh ? oldC.length : -1).concat([L]), nx = da ? null : spafNextSup_(r, cycles, Number(L.round) || 1), dec = L.decision || '', msg = [];
+    if (dec) {
+      if (['again', 'next', 'rfq2', 'rpv', 'cancel'].indexOf(dec) < 0) throw new Error('Choose what the end-user decided.');
+      if ((dec === 'rpv') !== da && (dec === 'rpv' || dec === 'next' || dec === 'rfq2')) throw new Error(da ? 'In Direct Acquisition, choose another supplier (new Request for Price Validation).' : 'A new Request for Price Validation is for Direct Acquisition only.');
+      if (dec === 'next' && !nx) throw new Error('There is no other quotation within the ABC. Choose RFQ round 2 or cancel.');
+      if (dec === 'rfq2' && nx) throw new Error('There is another quotation within the ABC (' + (nx.name || '') + '). Move to the next supplier instead.');
+      if (dec === 'rfq2' && msRows_(prNo).round1) throw new Error('The canvass already had a second round. Cancel the procurement instead.');
+      if ((dec === 'next' || dec === 'rpv') && !L.nsNo) L.nsNo = takeSeries_('NS', yy, SERIES.NS);
+      if (dec === 'rfq2' && !L.rlNo) L.rlNo = takeSeries_('RL', yy, SERIES.RL);
     }
-    cycles.forEach(function (c, i) { if (c.no) return; var pv = cycles[i - 1]; c.no = pv && pv.no && pv.supplier === c.supplier && (Number(pv.round) || 1) === (Number(c.round) || 1) ? pv.no : takeSeries_('SPAF', yy, SERIES.SPAF); });
-    if (data.waitR2 === false && old.waitR2 && cycles.length > oldC.length) logs.push('fresh technical verification after RFQ round 2 · ' + (cycles[cycles.length - 1].supplierName || ''));
-    var last = cycles[cycles.length - 1], no = last.no || (m && m.Doc_No) || '';
-    var js = JSON.stringify(data); if (js.length > 45000) throw new Error('The technical verification record is too long. Shorten the remarks.');
-    var row = { PR_No: prNo, Step_Id: 'spaf', Step: 'Pre-Award Technical Verification', Doc_No: no, Data: js, Done: data.closed ? 'Yes' : 'No', Done_At: data.closed ? (m && m.Done === 'Yes' ? m.Done_At : at) : '' };
-    if (m) putRow_(TAB.ms, m._row, row); else addRow_(TAB.ms, Object.assign({ Started_At: at }, row));
-    putRow_(TAB.reg, r._row, { Updated_By: u.name, Updated_At: at });
-    log_(u.name, prNo, m ? 'Technical verification updated' : 'Technical verification opened', no + ' · attempt ' + cycles.length + (logs.length ? ' · ' + logs.join(' · ') : '') + (note ? ' · ' + String(note).slice(0, 200) : ''));
-    if (cancel) {
-      trTab_();
-      putRow_(TAB.reg, findPR_(prNo)._row, { Status: ST.CANC, Cancel_Reason: 'End-user (technical verification): ' + cancel, Next_Step: '', Waiting_For: '', Updated_By: u.name, Updated_At: at });
-      addRow_(TAB.tr, { Id: newToken_().slice(0, 10), PR_No: prNo, Step_Id: 'spaf', Idx: '1', Document: TRAN.spaf[1].doc, To_Office: 'End-user', Handed_By: u.name, Handed_At: at, State: 'rp', Note: last.ncNo + ' · return to the end-user' });
-      log_(u.name, prNo, 'Cancelled', 'At the end-user\'s request (technical verification) · ' + last.ncNo + ' · ' + cancel + ' · supporting document: ' + (last.docName || 'uploaded'));
-      log_(u.name, prNo, 'Handed to RP', TRAN.spaf[1].doc + ' · for release to End-user');
-      setCustody_(prNo);
-    } else refreshNext_(findPR_(prNo), at);
-    var out = full_(findPR_(prNo)); out.spafIssued = issued; return out;
+    if (o && o.decision === 'rfq2' && dec !== 'rfq2' && trOf_(prNo).some(function (t) { return t.Step_Id === 'spaf' && Number(t.Idx) === 2 && t.State !== 'done'; })) throw new Error('The letter to the end-user is already out. The decision can no longer be changed.');
+    var data = { kind: kind, stage: 'pre', cycles: cycles, closed: false, outcome: '', v2: true }, miss = spafMiss_(kind, L), who = L.supplierName || 'the supplier', end = function () { L.decided = true; L.decidedAt = at; };
+    if (L.result === 'Passed' && !miss.length) { data.closed = true; data.outcome = 'Passed · ' + who; msg.push('passed · ' + who); }
+    else if (L.result === 'Failed' && !miss.length) {
+      if (dec === 'again') { end(); cycles.push(spafFresh_(L, { supplier: L.supplier, supplierName: L.supplierName, rank: L.rank, price: L.price, round: L.round, no: L.no })); msg.push('cycle ' + (cycles.length - 1) + ' failed · same supplier again · ' + who); }
+      if (dec === 'next') { end(); spafWinner_(r, nx, u, at); cycles.push(spafFresh_(L, { supplier: nx.id, supplierName: nx.name || '', rank: 'Next lowest', price: nx.amount || '', round: L.round, no: spafNo_(kind, tdy) })); msg.push('cycle ' + (cycles.length - 1) + ' failed · notice ' + L.nsNo + ' to ' + who + ' · next supplier ' + (nx.name || '')); }
+      if (dec === 'rpv') { end(); spafRpv_(r, L, u, at); data.waitRpv = true; msg.push('cycle ' + cycles.length + ' failed · notice ' + L.nsNo + ' to ' + who + ' · new Request for Price Validation'); }
+      if (dec === 'cancel') { data.waitCancel = true; if (!old.waitCancel) msg.push('cycle ' + cycles.length + ' failed · the end-user cancels the procurement'); }
+    }
+    spafPut_(r, m, data, u, at, msg.concat(note ? [String(note).slice(0, 200)] : []).join(' · '));
+    refreshNext_(findPR_(prNo), at);
+    return full_(findPR_(prNo));
   });
 }
+/* the letter for RFQ round 2 is back from the end-user: the cycle ends and round 2 opens */
+function spafLetterBack_(prNo, u, at) {
+  var r = findPR_(prNo), m = msRows_(prNo).spaf; if (!m) return; var d = jsonOf_(m.Data), L = (d.cycles || [])[(d.cycles || []).length - 1];
+  if (!L || L.decision !== 'rfq2' || L.decided) return;
+  L.decided = true; L.decidedAt = at; d.waitR2 = true;
+  spafRound2_(r, 'No supplier passed the technical verification (' + (L.supplierName || '') + ')', u, at);
+  spafPut_(r, msRows_(prNo).spaf, d, u, at, 'cycle ' + d.cycles.length + ' failed · RFQ round 2 · letter to the end-user ' + L.rlNo);
+}
 
+/* ---- Cancellation of procurement: its own milestone. Any milestone until the NOA is signed (DA: the PO / JO; PS-DBM: the APR). ---- */
+var CANCEL_NAME_ = 'Cancellation of procurement', CANCEL_F_ = parseFields_('at|Cancelled at|text;asked|Date the end-user’s request was received|date;doc|End-user’s supporting document|text;docUrl|Link|text?;reason|Reason|text;prepared|Date prepared|date;released|Date released to end-user|date;rcvdBy|Received by|text');
+function cancelRow_(prNo) { var m = msRows_(prNo).cancel; return m ? Object.assign(jsonOf_(m.Data), { no: m.Doc_No || '', _m: m }) : null; }
+function cancelLate_(r) { var t = templateOf_(r.Mode), v = function (id, k) { return String(msValues_(r.PR_No, id)[k] || ''); };
+  if (r.Processed_At || r.Status === ST.DONE) return t === 'da' ? 'PO / JO' : t === 'dbm' ? 'APR' : 'NOA';
+  if (t === 'svp') { var R = msRows_(r.PR_No); svpLegacy_(R); return R.award && jsonOf_(R.award.Data).approved ? 'NOA' : ''; }
+  return t === 'da' ? (v('contract', 'approved') ? 'PO / JO' : '') : t === 'dbm' ? (v('aprapp', 'back') ? 'APR' : '') : v('noa', 'back') ? 'NOA' : ''; }
+function cancelOut_(prNo) { return trOf_(prNo).some(function (t) { return t.State !== 'done' || (t.Back_To && !t.Picked_At); }); }
+function cancelAt_(r) { var s = spafOf_(r.PR_No); if (s && s.waitCancel) return 'Pre-Award Technical Verification · cycle ' + s.cycles.length + ' · failed'; var x = msState_(r).filter(function (y) { return y.applicable && !y.done; })[0]; return x ? x.name : ''; }
+function cancelDone_(r, c) { c = c || cancelRow_(r.PR_No); if (!c || c.ok !== 'Yes' || !String(c.rcvdBy || '').trim()) return false; var t = trOf_(r.PR_No).filter(function (x) { return x.Step_Id === 'cancel'; }).pop(); return !!t && t.State === 'done' && !!t.Picked_At && t.Back_Kind !== 'correction'; }
+/* the milestone as the screens see it; null = not part of this PR */
+function cancelMs_(r) {
+  var c = cancelRow_(r.PR_No), s = msRows_(r.PR_No).spaf, w = s && jsonOf_(s.Data).waitCancel, ok = !!c && c.ok === 'Yes';
+  if (!ok && (!(c || w) || [ST.ACK, ST.PROC].indexOf(r.Status) < 0 || cancelLate_(r))) return null;
+  var v = Object.assign({}, c || {}), m = (c || {})._m || {}; delete v._m; delete v.no; if (!v.at) v.at = cancelAt_(r); if (c && c.no) v.control = c.no;
+  return { id: 'cancel', name: CANCEL_NAME_, stage: 'Cancellation', fields: CANCEL_F_, doc: '', series: 'NC', copy: null, note: '', tag: '', lane: 'proc', values: v, docNo: (c || {}).no || '', docNo2: '', applicable: true, done: cancelDone_(r, c), startedAt: m.Started_At || '', doneAt: m.Done_At || '' };
+}
+function saveCancel(token, prNo, v, yes) {
+  return withLock_(function () {
+    var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.');
+    var u = authProc_(token, r), at = now_(), tdy = today_(), c = cancelRow_(prNo), m = c ? c._m : null, d = {}; v = v || {};
+    if (c) { d = Object.assign({}, c); delete d._m; delete d.no; }
+    if (d.ok === 'Yes') {                                                       // already cancelled: only the receiving copy is left
+      var by = String(v.rcvdBy || '').trim().slice(0, 120), tr = trOf_(prNo).filter(function (x) { return x.Step_Id === 'cancel'; }).pop();
+      if (by && !(tr && tr.Picked_At && tr.Back_Kind !== 'correction')) throw new Error('The papers are still out. Press "Received from RP" first.');
+      d.rcvdBy = by; var dn = cancelDone_(r, d); putRow_(TAB.ms, m._row, { Data: JSON.stringify(d), Done: dn ? 'Yes' : 'No', Done_At: dn ? m.Done_At || at : '' });
+      log_(u.name, prNo, CANCEL_NAME_, 'received by ' + by); refreshNext_(findPR_(prNo), at, { Updated_By: u.name, Updated_At: at }); return full_(findPR_(prNo));
+    }
+    if ([ST.ACK, ST.PROC].indexOf(r.Status) < 0) throw new Error('Only a PR in process can be cancelled here (status: ' + r.Status + ').');
+    var late = cancelLate_(r); if (late) throw new Error('It is too late to cancel here. The ' + late + ' is already signed.');
+    [['asked', 'Date the end-user’s request was received'], ['prepared', 'Date prepared']].forEach(function (k) { var x = String(v[k[0]] || ''); if (x) { okDate_(x, k[1]); if (x > tdy) throw new Error('"' + k[1] + '" cannot be a future date (today is ' + tdy + ').'); } d[k[0]] = x; });
+    if (d.asked && d.prepared && d.prepared < d.asked) throw new Error('"Date prepared" cannot be before the end-user’s request was received.');
+    d.reason = String(v.reason || '').trim().slice(0, 300); d.doc = String(v.doc || '').slice(0, 200); d.docUrl = String(v.docUrl || '').slice(0, 500);
+    var miss = CANCEL_F_.filter(function (f) { return ['asked', 'doc', 'reason', 'prepared'].indexOf(f.key) >= 0 && !d[f.key]; }).map(function (f) { return f.label; }), no = '';
+    if (yes) {
+      if (miss.length) throw new Error('To cancel the procurement, fill in: ' + miss.join(', ') + '.');
+      if (cancelOut_(prNo)) throw new Error('The papers are still out. Press "Received from RP" first, then cancel the procurement.');
+      d.at = cancelAt_(r); d.ok = 'Yes'; d.okAt = at; no = takeSeries_('NC', tdy.slice(2, 4), SERIES.NC);
+    }
+    var row = { PR_No: prNo, Step_Id: 'cancel', Step: CANCEL_NAME_, Doc_No: no, Data: JSON.stringify(d), Done: 'No', Done_At: '' };
+    if (m) putRow_(TAB.ms, m._row, row); else addRow_(TAB.ms, Object.assign({ Started_At: at }, row));
+    if (yes) {
+      var s = msRows_(prNo).spaf; if (s) { var sd = jsonOf_(s.Data); if (!sd.closed) { sd.cancelled = true; if (sd.waitCancel) { delete sd.waitCancel; var l = sd.cycles[sd.cycles.length - 1]; l.decided = true; l.decidedAt = at; l.ncNo = no; } putRow_(TAB.ms, s._row, { Data: JSON.stringify(sd) }); } }
+      putRow_(TAB.reg, findPR_(prNo)._row, { Status: ST.CANC, Cancel_Reason: d.reason, Next_Step: CANCEL_NAME_, Step_Since: at, Waiting_For: '', Updated_By: u.name, Updated_At: at });
+      log_(u.name, prNo, 'Cancelled', 'At the end-user’s request · ' + no + ' · ' + d.reason + ' · supporting document: ' + d.doc + (d.at ? ' · at ' + d.at : ''));
+      setCustody_(prNo);
+    } else { putRow_(TAB.reg, findPR_(prNo)._row, { Updated_By: u.name, Updated_At: at }); log_(u.name, prNo, CANCEL_NAME_, 'draft saved'); }
+    return full_(findPR_(prNo));
+  });
+}
 
 /* v128: Request for Price Validation sent from KAIROS (DA): one email to the supplier, with the files uploaded for it. */
 function sendRpvEmail(token, prNo, m) {
@@ -4461,17 +4553,19 @@ function sendRpvEmail(token, prNo, m) {
 }
 
 /* v153: EVERY milestone whose papers go through the RP. Its routing dates are filled by the routing only (spaf has its own record, saveSpaf). */
-var ROUTED_ = Object.keys(TRAN).filter(function (k) { return k !== 'spaf'; });
+var ROUTED_ = Object.keys(TRAN).filter(function (k) { return k !== 'spaf' && k !== 'cancel'; });
 var PG_AWARD_ABC_ = 200000;   // v153: SVP posts the award on PhilGEPS at this ABC and above; DC and LOV always; DA never
 /* finished before (saved as done, or an older kind of record): it stays finished */
 function priorDone_(row) { return !!row && (row.Done === 'Yes' || !!row.legacy); }
 /* may this PR's papers of this step go out now? */
 function routeReady_(r, stepId, idx) {
   var T = (TRAN[stepId] || [])[Number(idx)], L = msState_(r), x = L.filter(function (y) { return y.id === stepId; })[0];
+  if (stepId === 'cancel') { var cc = cancelRow_(r.PR_No); if (!cc || cc.ok !== 'Yes' || r.Status !== ST.CANC) throw new Error('Save the cancellation first, then route the papers.'); return; }
   if ([ST.PROC, ST.DONE].indexOf(r.Status) < 0) throw new Error('Papers are routed while the PR is in process (status: ' + r.Status + ').');
   if (!x || !x.applicable) throw new Error('This milestone is not part of the ' + r.Mode + ' process.');
-  if (stepId === 'spaf') { if (Number(idx) !== 0) throw new Error('This trip starts when the cancellation is saved.'); var c = (msValues_(r.PR_No, 'spaf').cycles || []).slice(-1)[0] || {};
-    if (c.v2 ? !c.elNo : !c.received) throw new Error('Save the signed SPAF and the endorsement letter first.'); return; }
+  if (stepId === 'spaf') { var sp = spafOf_(r.PR_No) || {}; if (Number(idx) === 1) throw new Error('The notice of cancellation is routed in Cancellation of procurement.');
+    if (Number(idx) === 2 ? !sp.lready : !sp.ready) throw new Error('Save this first, then route the papers' + (Number(idx) === 2 || !(sp.need || []).length ? '.' : ': ' + sp.need.join(', ') + '.')); return; }
+  if (stepId === 'award' || stepId === 'contract') { var tv = L.filter(function (y) { return y.id === 'spaf'; })[0]; if (tv && tv.applicable && !tv.done) throw new Error('Finish "' + tv.name + '" first, then route the papers.'); }
   if (x.lane !== 'proc' && !r.Processed_At) throw new Error((x.lane === 'post' ? 'Post-procurement' : 'Delivery') + ' starts once the PO / JO or contract is conformed.');
   if (x.lane === 'post') turnoverIn_(r);
   if (T.prev) { var pv = L.filter(function (y) { return y.id === T.prev; })[0]; if (pv && pv.applicable && !pv.done) throw new Error('Finish "' + pv.name + '" first, then route the papers.'); }
@@ -4591,7 +4685,7 @@ function kfbStartFresh(token, confirmText) {
 }
 
 
-    return {isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
+    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -8328,12 +8422,12 @@ function kTasks() {
       if (st === ST.REL) add(r, 'Acknowledge receipt', 'receipt', 'assess', r.Processor);
       else if (st === ST.ASSESS) add(r, 'Assess PR', 'assess', 'assess', r.Processor);
       else if (st === ST.ACK) add(r, 'Record solicitation / routing', 'action', 'assess', r.Processor);
-      else if (r.Next_Step && (st === ST.PROC || st === ST.DONE && r.Turn && r.Turn.r)) add(r, r.Next_Step, 'action', 'assess', r.Processor);
+      else if (r.Next_Step && (st === ST.PROC || st === ST.CANC || st === ST.DONE && r.Turn && r.Turn.r)) add(r, r.Next_Step, 'action', 'assess', r.Processor);
     }
     if (has('Post-procurement') && r.Processed_At && r.Post_Next && st !== ST.DONE) add(r, r.Post_Next, 'action', 'post');
     (r.Papers_Back || []).forEach(function (b) { if (String(b.to).toLowerCase() === u.name.toLowerCase()) add(r, 'Papers back from ' + b.from + ': ' + b.doc + ' · with RP', 'receipt', 'papers', b.to); });
   });
-  out.forEach(function (t) { var r = t.r, since = r.Status === ST.PROC || r.Status === ST.DONE ? (r.Processed_At && t.go === 'post' ? r.Post_Since || r.Processed_At : r.Step_Since) : r.Status === ST.ASSESS ? r.Handover_At : r.Status === ST.REL ? r.Released_At : r.Assessed_At || r.Date_Received;
+  out.forEach(function (t) { var r = t.r, since = r.Status === ST.PROC || r.Status === ST.DONE || (r.Status === ST.CANC && r.Next_Step) ? (r.Processed_At && t.go === 'post' ? r.Post_Since || r.Processed_At : r.Step_Since) : r.Status === ST.ASSESS ? r.Handover_At : r.Status === ST.REL ? r.Released_At : r.Assessed_At || r.Date_Received;
     t.since = since; t.days = wdaysSince(since); });
   out.sort(function (a, b) { return String(a.since || '').localeCompare(String(b.since || '')); });
   return out;
@@ -15194,12 +15288,14 @@ function jrTracks(d, s, view) {
   var TR = (d.tran || {})[s.id]; if (!TR || !TR.length) return null;
   var vals = (s.ms && s.ms.values) || {}, saved = s.ms && (s.ms.done || Object.keys(vals).some(function (k) { return vals[k] !== '' && vals[k] != null; }));
   return TR.map(function (T, i) {
+    if (s.id === 'spaf' && i === 2 && !(d.spaf && d.spaf.lready) && !(d.tr || []).some(function (t) { return t.step === 'spaf' && Number(t.idx) === 2; })) return null;   // v156: the letter for round 2
+    if (T.docFt && d.spaf && d.spaf.kind === 'ft') T = Object.assign({}, T, { doc: T.docFt });
     if (s.id === 'spaf' && i === 1 && !(d.tr || []).some(function (t) { return t.step === 'spaf' && Number(t.idx) === 1; })) return null;   // v90g: the cancellation trip shows only when there is one
     var all = (d.tr || []).filter(function (t) { return t.step === s.id && Number(t.idx) === i; }), rec = all[all.length - 1], st = [], prev = all.slice(0, -1);
     if (rec && rec.backKind === 'correction' && rec.picked) { prev = all.slice(); rec = null; }   // v90b: corrected papers go out again as a new round
     var spc = s.id === 'spaf' && d.spaf && d.spaf.cycles ? d.spaf.cycles : null;   // v90c: one SPAF round per attempt
-    if (spc && rec && rec.picked && all.length < spc.length) { prev = all.slice(); rec = null; }
-    var ready = s.can && (saved || s.id === 'bur' || s.id === 'spaf' || (T.need && !T.need.length)) && (s.id !== 'award' || !!vals.sbac) && (!spc || (function (c) { c = c || {}; return c.v2 ? !!c.elNo : !!c.received; })(spc[spc.length - 1])) && (!T.after || vals[T.after]) && k153Need(d, s, T);   // v90c: NOA / PO-JO goes out once signed by the Head, SBAC
+    if (spc && i === 0 && rec && rec.picked && (all.length < spc.length || !spc[spc.length - 1].returned)) { prev = all.slice(); rec = null; }
+    var ready = s.can && (saved || s.id === 'bur' || s.id === 'spaf' || (T.need && !T.need.length)) && (s.id !== 'award' || !!vals.sbac) && (!spc || (i === 2 ? !!d.spaf.lready : !!d.spaf.ready)) && (!T.after || vals[T.after]) && k153Need(d, s, T);   // v90c: NOA / PO-JO goes out once signed by the Head, SBAC
     var hb = rec ? rec.by : (p.Processor || 'processor');
     st.push({ k: 'out', label: prev.length ? 'Out to RP · round ' + (prev.length + 1) : 'Out to RP', note: rec ? rec.note : '', at: rec ? rec.handed : '', done: !!rec, act: !rec && ready, who: s.other ? 'the ' + s.other : (p.Processor || 'the processor'), tip: !rec && s.can && !ready ? (T.after && !vals[T.after] ? 'after ' + T.after : 'save the form first') : '' });
     var got = rec && (rec.rpGot || rec.released || rec.state === 'out' || rec.state === 'done');
@@ -16441,8 +16537,9 @@ jrModel = (function (orig) { return function (d, view) {
     M[at('m:quotes')].name = M[at('m:quotes')].name + ' · round 2'; } }
   /* cancelled: grey lane, closes the rest */
   if (p.Status === ST.CANC) {
-    M.forEach(function (s) { if (s.state !== 'done') { s.state = 'todo'; s.canc = true; s.can = false; s.win = false; } });
-    M.push({ key: 'x:canc', name: 'Cancelled', lane: 'Cancelled', canc: true, state: 'now', at: p.Updated_At || '', sub: p.Cancel_Reason || '' });
+    var cxr = M.filter(function (s) { return s.id === 'cancel'; })[0];
+    M.forEach(function (s) { if (s !== cxr && s.state !== 'done') { s.state = 'todo'; s.canc = true; s.can = false; s.win = false; } });
+    if (cxr) { cxr.state = cxr.ms.done ? 'done' : 'now'; cxr.can = true; cxr.waiting = false; cxr.sub = p.Cancel_Reason || ''; cxr.name = CANCEL156; } else M.push({ key: 'x:canc', name: 'Cancelled', lane: 'Cancelled', canc: true, state: 'now', at: p.Updated_At || '', sub: p.Cancel_Reason || '' });
   }
   return M; }; })(jrModel);
 jrTags = (function (orig) { return function (d, s) { var t = orig.apply(this, arguments);
@@ -16892,7 +16989,7 @@ call = (function (orig) { return function (fn) {
   var args = Array.prototype.slice.call(arguments, 1), pr = orig.apply(this, arguments), ids = null;
   if (fn === 'saveSteps' && Array.isArray(args[2])) ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
   else if (fn === 'saveMilestone') ids = [args[2]];
-  else if (fn === 'saveSpaf') ids = ['spaf'];
+  else if (fn === 'saveSpaf') ids = ['spaf']; else if (fn === 'saveCancel') ids = ['cancel'];
   if (!ids || !ids.length) return pr;
   return pr.then(function (r) { setTimeout(function () { try { v90eCheckRoute(r, ids); } catch (e) { console.log('route ask', e); } }, 450); return r; });
 }; })(call);
@@ -16900,11 +16997,11 @@ call = (function (orig) { return function (fn) {
 /* ============ v90e (mockup v95): a late SPAF / food tasting from Record actions ▾ — canvass done, no SPAF yet,
    NOA and PO / JO not signed. The SPAF step then appears before NOA and PO / JO, which waits for it. ============ */
 function v90eLateSpafOk(d) {
-  if (!d || !d.pr || d.template !== 'svp' || d.pr.Status !== ST.PROC) return false;
-  var M = {}; (d.ms || []).forEach(function (x) { M[x.id] = x; });
-  if (!M.quotes || !M.quotes.done) return false;
+  if (!d || !d.pr || (d.template !== 'svp' && d.template !== 'da') || d.pr.Status !== ST.PROC) return false;
+  var M = {}; (d.ms || []).forEach(function (x) { M[x.id] = x; }); if (M.cancel) return false;
+  if (d.template === 'da') { if (!M.eligibility || !M.eligibility.done) return false; } else if (!M.quotes || !M.quotes.done) return false;
   if (d.spaf && d.spaf.cycles && d.spaf.cycles.length) return false;
-  if (M.award && M.award.values && M.award.values.sbac) return false;
+  if (M.award && M.award.values && M.award.values.sbac) return false; if (M.contract && M.contract.values && M.contract.values.sbac) return false;
   var R = (S.user && S.user.roles) || []; return ['Processor', 'Supervisor', 'Admin'].some(function (x) { return R.indexOf(x) >= 0; });
 }
 kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, arguments);
@@ -16912,7 +17009,7 @@ kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, 
     var kmb = el.querySelector('.kmb'); if (kmb && v90eLateSpafOk(d)) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn hidden'; b.style.display = 'none';
       b.dataset.more = 'Other'; b.dataset.v90espaf = '1'; b.textContent = 'Start Pre-Award Technical Verification';
       b.onclick = function () { var dd = S.det.assess, sup = (dd.canvass && (dd.canvass.winner || dd.canvass.supplier)) || '';
-        ask({ tone: 'bl', icon: 'info', title: 'Start the Pre-Award Technical Verification?', sub: 'PR ' + dd.pr.PR_No + (sup ? ' · ' + (sup.name || sup) : ''), msg: 'For when the end-user asks for a sample or food sample evaluation after the canvass. The step is added before NOA and PO / JO, and NOA and PO / JO waits for the result. What is already typed in NOA and PO / JO stays.', ok: 'Start ▶', cancel: 'Go back' })
+        ask({ tone: 'bl', icon: 'info', title: 'Start the Pre-Award Technical Verification?', sub: 'PR ' + dd.pr.PR_No + (sup ? ' · ' + (sup.name || sup) : ''), msg: dd.template === 'da' ? 'For when the end-user asks for a sample or food sample evaluation after the price validation. The step is added before the Contract, and the Contract waits for the result.' : 'For when the end-user asks for a sample or food sample evaluation after the canvass. The step is added before NOA and PO / JO, and NOA and PO / JO waits for the result. What is already typed in NOA and PO / JO stays.', ok: 'Start ▶', cancel: 'Go back' })
           .then(function (y) { if (y) v90Spaf(dd); }); };
       kmb.parentNode.appendChild(b); } } } } catch (e) { console.log('late spaf', e); }
   return r; }; })(kRecDraw);
@@ -17105,9 +17202,9 @@ new MutationObserver(function () {
 
 /* ============ v90g part 2: the SPAF cycle history on the PR page (supplier · attempt · result · decision) ============ */
 jrModel = (function (orig) { return function (d, view) { var M = orig.apply(this, arguments);
-  try { var cy = (d.spaf && d.spaf.cycles) || []; if (cy.length >= 1 || (d.spaf && (d.spaf.waitR2 || d.spaf.cancelled))) { var DEC = { again: 'again', next: 'next supplier', rfq2: 'RFQ round 2', cancel: 'cancelled' }, n = {};
+  try { var cy = (d.spaf && d.spaf.cycles) || []; if (cy.length >= 1 || (d.spaf && (d.spaf.waitR2 || d.spaf.cancelled))) { var DEC = { again: 'again', next: 'next supplier', rfq2: 'RFQ round 2', rpv: 'new price validation', cancel: 'cancelled' }, n = {};
     var txt = cy.map(function (c) { var k = c.supplier + '|' + (c.round || 1); n[k] = (n[k] || 0) + 1; return String(c.supplierName || '').split(' ')[0] + ((Number(c.round) || 1) === 2 ? ' (R2)' : '') + ' #' + n[k] + ' ' + (c.result ? c.result.toLowerCase() : 'in progress') + (DEC[c.decision] ? ' → ' + DEC[c.decision] : ''); }).join(' · ');
-    M.forEach(function (s) { if (s.id === 'spaf') s.sub = (d.spaf.kind === 'ft' ? 'Food Sample Evaluation' : 'Sample Evaluation') + ' · ' + (s.sub ? s.sub + ' · ' : '') + txt + (d.spaf.waitR2 ? ' · waiting for RFQ round 2' : ''); }); } } catch (e) {}
+    M.forEach(function (s) { if (s.id === 'spaf') s.sub = (d.spaf.kind === 'ft' ? 'Food Sample Evaluation' : 'Sample Evaluation') + ' · ' + (s.sub ? s.sub + ' · ' : '') + txt + (d.spaf.waitR2 && !d.spaf.again ? ' · waiting for RFQ round 2' : d.spaf.waitRpv && !d.spaf.again ? ' · waiting for the new supplier' : ''); }); } } catch (e) {}
   return M; }; })(jrModel);
 
 /* ============ v90g (mockup v106, approved): steady milestone list · the active step on top · no inner scroll box, nothing sticky.
@@ -17296,7 +17393,7 @@ function k40Show(r, id) {
   var rows = [['Saved', typeof fmtDT === 'function' ? fmtDT(x.doneAt || new Date()) : String(x.doneAt || '')]];
   if (x.docNo) rows.push(['Number', esc(x.docNo)]);
   k153Key(r, x).forEach(function (z) { rows.push([z[0], esc(z[1])]); });
-  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: [r.pr && r.pr.Status === ST.DONE && (laneOf(x) !== 'proc' || (x.id === 'realign' && k155None(r))) ? 'Every procurement and post-procurement step is done. The PR is completed.' : '', x.id === 'realign' && !(x.values || {}).newpr ? 'When the new PR comes in, open this window again and type its PR no. on the Result tab.' : ''].filter(Boolean).join('<br>'),
+  ask({ tone: 'g', title: x.name + ' completed', sub: (r.pr ? 'PR ' + r.pr.PR_No + ' · ' : '') + 'milestone done', rows: rows, msg: [r.pr && r.pr.Status === ST.DONE && (laneOf(x) !== 'proc' || (x.id === 'realign' && k155None(r))) ? 'Every procurement and post-procurement step is done. The PR is completed.' : '', x.id === 'realign' && !(x.values || {}).newpr ? 'When the new PR comes in, open this window again and type its PR no. on the Result tab.' : '', x.id === 'cancel' ? 'PR ' + esc(r.pr.PR_No) + ' is <b>Cancelled</b>. Its number will not be used again.' : ''].filter(Boolean).join('<br>'),
         ok: nx ? 'Go to the next step: ' + nx.name + ' ▶' : 'Close', cancel: nx ? 'Close' : false })
     .then(function (y) { if (!y || !nx) return;
       setTimeout(function () { if (document.querySelector('.kd-ov')) return;   // "Route it now?" came up: that comes first
@@ -17306,7 +17403,7 @@ call = (function (orig) { return function (fn) {
   var args = Array.prototype.slice.call(arguments, 1), ids = null;
   if (fn === 'saveSteps' && Array.isArray(args[2])) ids = args[2].map(function (x) { return x && x[0]; }).filter(Boolean);
   else if (fn === 'saveMilestone') ids = [args[2]];
-  else if (fn === 'saveSpaf') ids = ['spaf'];
+  else if (fn === 'saveSpaf') ids = ['spaf']; else if (fn === 'saveCancel') ids = ['cancel'];
   else if (fn === 'pickUpPapers') ids = ((k153Det(args[1]) || {}).ms || []).map(function (x) { return x.id; });
   var before = ids ? k40Done(k153Det(args[1])) : null, pr = orig.apply(this, arguments);
   if (!ids || !ids.length) return pr;
@@ -17474,25 +17571,26 @@ document.addEventListener('click', function (e) { var o = e.target.closest && e.
 /* One tabbed window: header with the milestone's number at the upper right, core PR strip (added by kWin), tabs, body, footer.
    c = { id, title, sub, pill:[label, value], tabs:[...], tab, V, body(tab), print(tab) -> [[label, fn]] , extra(tab) -> footer html, change(e), click(e) } */
 function k63Form(d, c) {
-  var VW = c.view || 'assess', TAB = c.tab || 0, n = c.tabs.length, O = JSON.stringify(c.orig !== undefined ? c.orig : c.V);
+  var VW = c.view || 'assess', TAB = c.tab || 0, n = (c.tabsOf ? (c.tabs = c.tabsOf()) : c.tabs).length, O = JSON.stringify(c.orig !== undefined ? c.orig : c.V);
   var w = kWin(c.title + ' · ' + d.pr.PR_No, '', '<span class="v90pmw" id="k63pw"></span><span style="flex:1"></span><span class="v90svw" id="k63sw"></span>'), win = w.querySelector('.kwin');
   win.classList.add('v48act', 'k62w');
   var head = function () { var pv = typeof c.pill === 'function' ? c.pill() : c.pill;
     win.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + esc(c.title) + '</h2><p>' + esc(c.sub) + '</p></div>' + (pv ? '<div class="k62no"><small>' + esc(pv[0]) + '</small><b>' + esc(pv[1]) + '</b></div>' : '') + '</div><button type="button" data-kx aria-label="Close">×</button>'; };
-  var paint = function () { var ae = document.activeElement, ak = ae && w.contains(ae) && ae.dataset.k; head(); if (ak) setTimeout(function () { var e2 = w.querySelector('input[data-k="' + ak + '"]'); if (e2 && (document.activeElement === document.body || !document.activeElement)) e2.focus({ preventScroll: true }); }, 0);
-    w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>';
+  var paint = function () { var ae = document.activeElement, ak = ae && w.contains(ae) && ae.dataset.k; if (c.tabsOf) { c.tabs = c.tabsOf(); n = c.tabs.length; TAB = Math.min(TAB, n - 1); } head(); if (ak) setTimeout(function () { var e2 = w.querySelector('input[data-k="' + ak + '"]'); if (e2 && (document.activeElement === document.body || !document.activeElement)) e2.focus({ preventScroll: true }); }, 0);
+    w.querySelector('.kwb').innerHTML = (n > 1 ? '<div class="k63tabs">' + c.tabs.map(function (t, i) { return '<span data-k63t="' + i + '" class="' + (i === TAB ? 'on' : '') + '">' + '<i>' + (i + 1) + '</i>' + esc(t) + '</span>'; }).join('') + '</div>' : '') + '<div class="k62b"><div class="k62g">' + c.body(TAB) + '</div></div>'; var k6t = w.querySelector('.k63tabs'), k6o = k6t && k6t.querySelector('.on'); if (k6o && k6t.scrollWidth > k6t.clientWidth) k6t.scrollLeft = Math.max(0, k6o.offsetLeft - k6t.offsetLeft - (k6t.clientWidth - k6o.offsetWidth) / 2);   /* phones: the open tab stays in view */
     var pr = c.print ? c.print(TAB) : null; $('k63pw').innerHTML = (c.extra ? c.extra(TAB) : '') + (pr && pr.length ? '<button type="button" class="btn" id="k63pm">Print ▾</button>' : '');
     $('k63sw').innerHTML = TAB < n - 1 ? '<button type="button" class="btn primary" id="k63sm">Save ▾</button>' : '<button type="button" class="btn primary" id="k63sv">Save</button>'; };
   var save = function (btn, draft, go) {
     if (c.before) c.before();
     if (!draft && c.valid && !c.valid()) return;
-    if (JSON.stringify(c.V) === O) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; }
+    if (JSON.stringify(c.V) === O && !(c.force && c.force(go))) { if (go) { TAB = Math.min(n - 1, TAB + 1); paint(); return; }
+      if (c.same) { c.same(); return; }
       var cur = ((S.det[VW] || d).ms || []).filter(function (y) { return y.id === c.id; })[0] || {};   /* nothing new: say where the step stands */
       if (cur.done) { k40Show(S.det[VW] || d, c.id); return; }
       if (k153CanOut(S.det[VW] || d, cur) && c.askRoute) { c.askRoute(); return; }
       var L0 = k63Missing(cur).concat(k153Legs(S.det[VW] || d, cur)); if (L0.length) ask({ tone: 'a', title: 'Nothing new to save · this step is not complete yet', sub: 'To finish ' + (cur.name || c.title) + ':', msg: '<ul class="k63ul">' + L0.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); else notify('i', 'Nothing new to save', ''); return; }
     S.k63Draft = draft ? Date.now() : 0; busy(btn, true, 'Saving…');
-    (VW === 'post' ? call('saveMilestone', S.token, d.pr.PR_No, c.id, c.V) : call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]])).then(function (r) { S.det[VW] = r; try { afterAction(VW, r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
+    (c.save ? c.save(c.V, draft, go) : VW === 'post' ? call('saveMilestone', S.token, d.pr.PR_No, c.id, c.V) : call('saveSteps', S.token, d.pr.PR_No, [[c.id, c.V]])).then(function (r) { if (!r) { busy(btn, false); return; } S.det[VW] = r; try { afterAction(VW, r, 's', d.pr.PR_No + ': saved', ''); } catch (e) {}
       kClose(); c.reopen(r, go ? Math.min(n - 1, TAB + 1) : TAB); })
       .catch(function (er) { busy(btn, false); notify('e', "Couldn't save " + d.pr.PR_No, er.message); }); };
   var O2 = JSON.stringify(c.V), dirty = function () { return JSON.stringify(c.V) !== O2; };
@@ -18120,7 +18218,7 @@ function k153CanOut(d, x) { if (!x || !x.id || x.id === 'spaf') return false; va
 function k153Legs(d, x) { if (!x || x.done || x.id === 'spaf') return []; return k153Tr(d, x.id, laneOf(x) === 'post' ? 'post' : 'assess').filter(function (t) { return !t.stops.every(function (z) { return z.done; }); }).map(function (t) { return 'Received from RP · ' + t.lbl; }); }
 
 /* ---- the routing table inside a window ---- */
-function k153Route(d, id, view, cap, wait) { var L = k153Tr(d, id, view); if (!L.length) return '<div class="k62cap">' + esc(wait) + '</div>';
+function k153Route(d, id, view, cap, wait, only) { var L = k153Tr(d, id, view); if (only != null) L = L.filter(function (t) { return t.idx === only; }); if (!L.length) return '<div class="k62cap">' + esc(wait) + '</div>';
   var two = L.length > 1, x = k62M(d, id), t0 = L[0].stops, act = '', at = function (z) { return z && z.at ? esc(jrDT(z.at)) : ''; };
   var all = L.every(function (t) { return t.stops.every(function (z) { return z.done; }); }), out = L.some(function (t) { return t.stops[0].act; }), pick = L.some(function (t) { return t.stops.some(function (z) { return z.k === 'pick' && z.act; }); }), begun = L.some(function (t) { return t.stops[0].done; });
   if (L.every(function (t) { return t.none; })) return '<div class="k63ro">No routing logged on the trail</div>';
@@ -18145,6 +18243,8 @@ document.addEventListener('click', function (e) { var b = e.target.closest && e.
 
 /* ---- what the "completed" dialog shows, and where it goes next ---- */
 function k153Key(r, x) { var v = x.values || {}, f = function (k) { return v[k] ? fmtDate(v[k]) : ''; };
+  if (x.id === 'spaf') { var sc = ((r.spaf || {}).cycles || []).slice(-1)[0] || {}; return [['Result', 'Passed · ' + (sc.supplierName || '')]]; }
+  if (x.id === 'cancel') return [['Received by', v.rcvdBy || '']];
   var o = { bur: [(v.ftype || 'BUR / CAF') + ' no.', [v.bur, v.funded ? 'funded ' + f('funded') : ''].filter(Boolean).join(' · ')], issue: ['Conformed', f('conformed')], awardPosting: ['PhilGEPS award reference no.', v.pgref || ''], snod: ['Intended delivery / service date', f('intended')],
     endorse: ['Endorsed', f('enduser')], vstore: ['Items available at PS-DBM', v.covered || ''], apr: ['APR amount (available items only)', v.amount ? '₱' + v5pe(v.amount) : ''], aprapp: ['Date returned approved', f('back')],
     check: ['Check no.', [v.check, v.deposited ? 'deposited ' + f('deposited') : ''].filter(Boolean).join(' · ')], order: ['Order ref. no.', [v.ref, f('ordered')].filter(Boolean).join(' · ')], realign: ['Returned to end-user', [v.count ? v.count + ' item(s)' : '', f('returned')].filter(Boolean).join(' · ')], deliv: ['Turned over to end-user', f('turnover')], filecopy: ['File location', v.loc || ''], coatx: ['Out to COA', [f('date'), v.rcvd].filter(Boolean).join(' · ')], impl: ['Endorsed to', v.to || ''] }[x.id];
@@ -18177,8 +18277,8 @@ function k153Fd(V, k, l, hint) { return k153R(l, V[k] ? fmtDate(V[k]) : '', hint
 
 /* one window. c: title rows per tab, print per tab, mail (send block), up (upload keys) */
 function k153Win(d, id, tab, c) {
-  var x = k62M(d, id), view = k153View(id), V = Object.assign({}, x.values || {}), o = JSON.parse(JSON.stringify(x.values || {})), L = { via: 'KAIROS', files: [] }, F;
-  if (c.def) c.def(V); S.v90fOpen = { view: view, id: id }; S.det[view] = d;
+  var x = k62M(d, id), view = k153View(id), V = c.V || Object.assign({}, x.values || {}), o = JSON.parse(JSON.stringify(x.values || {})), L = { via: 'KAIROS', files: [] }, F;
+  if (c.def) c.def(V); if (c.orig) o = c.orig; S.v90fOpen = { view: view, id: id }; S.det[view] = d;
   var who = view === 'post' ? (d.turnover && d.turnover.receivedBy) || S.user.name : d.pr.Processor || S.user.name, M = c.mail;
   var lane = k64Tpl(d) === 'dbm' ? jrLaneName(x) : view === 'post' ? 'Post-procurement' : laneOf(x) === 'deliv' ? 'Pre-delivery' : 'Procurement';
   var send = function () { var m = M.get(V), k = L.via !== 'Gmail', s = k153Ev(d, M.event), cp = function (l, v, w) { return k62Row(l, '<div class="k63cp"><div class="k63ro">' + esc(v || '—') + '</div><button type="button" class="btn" data-k153cp="' + w + '">Copy</button></div>'); };
@@ -18187,19 +18287,20 @@ function k153Win(d, id, tab, c) {
       k62Row('', '<button type="button" class="btn" id="k153send">Send</button>' + (s ? ' <span class="ok">✓ sent ' + esc(fmtDT(s.at)) + '</span>' : ''))
       : cp('Email address', m.to, 'to') + cp('Subject', m.subject, 'subject') + cp('Message', 'Template message (not shown)', 'body')) + k153D(V, M.key, M.label, M.hint); };
   if (M && M.pre) L.files = M.pre.filter(Boolean);
-  F = k63Form(d, { id: id, view: view, guard: 1, title: x.name, sub: lane + ' · with ' + who, pill: c.pill, tabs: c.tabs.map(function (t) { return t.t; }), tab: tab != null ? tab : c.start(V, x), V: V, orig: o,
-    reopen: function (r, t) { K153[id](r, t); }, askRoute: function () { var k = d.pr.PR_No + '|' + id + '|'; Object.keys(S.v90eAsked || {}).forEach(function (z) { if (z.indexOf(k) === 0) delete S.v90eAsked[z]; }); v90eCheckRoute(S.det[view] || d, [id]); },
-    body: function (t) { var T = c.tabs[t], lk = T.lock && !k153In(d, id, view), h = (T.send ? send() : '') + T.rows(V, x);
+  F = k63Form(d, { id: id, view: view, guard: 1, title: c.title || x.name, sub: c.sub || lane + ' · with ' + who, pill: c.pill, save: c.save, same: c.same, force: c.force, tabs: c.tabs.map(function (t) { return t.t; }), tab: tab != null ? tab : c.start(V, x), V: V, orig: o,
+    reopen: c.reopen || function (r, t) { K153[id](r, t); }, askRoute: function () { var k = d.pr.PR_No + '|' + id + '|'; Object.keys(S.v90eAsked || {}).forEach(function (z) { if (z.indexOf(k) === 0) delete S.v90eAsked[z]; }); v90eCheckRoute(S.det[view] || d, [id]); },
+    tabsOf: c.tabsOf, body: function (t) { if (c.body) return c.body(t); var T = c.tabs[t], lk = T.lock && !k153In(d, id, view), h = (T.send ? send() : '') + T.rows(V, x);
       return (lk ? '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab ' + T.lock + '.</div><fieldset disabled class="k153lk">' + h + '</fieldset>' : h); },
-    print: function (t) { return c.tabs[t].print ? c.tabs[t].print(V, x) : null; },
+    print: function (t) { if (c.body) return c.print(t); return c.tabs[t].print ? c.tabs[t].print(V, x) : null; },
     click: function (e, paint) { var t = e.target, b;
       if ((b = t.closest('[data-k153t]'))) { V[b.dataset.k153t] = todayISO(); paint(); return; }
+      if (c.body && c.click(e, paint)) return;
       if ((b = t.closest('[data-k153g]')) && !b.disabled) { var a = b.dataset.k153g.split('|'); if (a[0] === 'via') L.via = a[1]; else V[a[0]] = a[1]; paint(); return; }
       if ((b = t.closest('[data-k153cp]'))) { k63Copy(M.get(V)[b.dataset.k153cp]); return; }
       if (t.id === 'k153send') { var m = M.get(V); if (!m.to) { notify('w', 'No email address', M.none); return; } if (!L.files.length) { notify('w', 'Attach the files first', M.ph + '.'); return; }
         busy(t, true, 'Sending…'); call('sendTransmittal', S.token, d.pr.PR_No, { kind: M.kind, to: m.to, cc: m.cc, subject: m.subject, body: m.body, docs: [], prFiles: L.files }).then(function (r) { busy(t, false); if (r.pr) d.events = r.pr.events || d.events; if (!V[M.key]) V[M.key] = String(r.at || todayISO()).slice(0, 10); notify('s', 'Sent to ' + r.to, 'The date is filled in; press Save.'); paint(); })
           .catch(function (er) { busy(t, false); notify('e', "Couldn't send", er.message); }); } },
-    change: function (e, paint) { var t = e.target; if (t.dataset.k153ck) { V[t.dataset.k153ck] = t.checked ? 'Yes' : ''; return; }
+    change: function (e, paint) { if (c.body && c.change(e, paint)) return; var t = e.target; if (t.dataset.k153ck) { V[t.dataset.k153ck] = t.checked ? 'Yes' : ''; return; }
       if (t.id === 'k153f') { k63Upload(d, t.files, $('k153fb'), function (r) { r.forEach(function (f) { if (L.files.length < 4 && L.files.indexOf(f.name) < 0) L.files.push(f.name); }); paint(); }); return; }
       if (t.dataset.k153up) { var a = t.dataset.k153up.split('|'); k63Upload(d, t.files, $('k153u_' + a[0]), function (r) { V[a[0]] = r.map(function (f) { return f.name; }).join(', '); V[a[1]] = (r[0] || {}).url || ''; paint(); }); } } });
   F.w._d = d; F.w.querySelector('.kwin').classList.add('k153w'); k155Strip(d, F.w); loadSuppliers().then(function () { if (document.body.contains(F.w) && !F.w.querySelector('.v90pm') && !/^(INPUT|SELECT)$/.test((document.activeElement || {}).tagName)) F.paint(); }).catch(function () {});
@@ -18274,7 +18375,7 @@ function k153Has(d, id) { return !!(d && d.pr && K153[id]); }
 /* every way into these steps opens the new windows */
 kOpenStep = (function (orig) { return function (view, id) { var d = S.det[view], x = d && d.pr ? k62M(d, id) : {};
   if (id === 'turn' && d) return k59Turn(d);
-  if (d && d.pr && K153[id] && x.id && x.applicable !== false && (d.pr.Status === ST.PROC || d.pr.Status === ST.DONE || (k64Tpl(d) === 'dbm' && d.pr.Status === ST.ACK))) return K153[id](d);
+  if (d && d.pr && K153[id] && x.id && x.applicable !== false && (id === 'cancel' || d.pr.Status === ST.PROC || d.pr.Status === ST.DONE || (k64Tpl(d) === 'dbm' && d.pr.Status === ST.ACK))) return K153[id](d);
   return orig.apply(this, arguments); }; })(kOpenStep);
 kComboKey = (function (orig) { return function (d, x) { if (d && d.pr && x && K153[x.id]) return ''; return orig.apply(this, arguments); }; })(kComboKey);
 v90Bur = function (d) { return K153.bur(d); };
@@ -18369,6 +18470,157 @@ K153_DOCS.dbm = ['Purchase Request', 'APR (approved)', 'Funded BUR / CAF', 'Chec
 /* the PR strip under the title, as in the mockup */
 function k155Strip(d, w) { if (k64Tpl(d) !== 'dbm') return; var p = d.pr, win = w.querySelector('.kwin'); win.classList.add('k155w');
   win.querySelector('.kwt').insertAdjacentHTML('afterend', '<div class="k155s">' + [['PR', p.PR_No], ['Project', p.Particulars], ['End-user', p.End_User], ['Mode', p.Mode], ['ABC', '₱' + peso(p.ABC)], ['Supplier', 'Procurement Service - DBM']].map(function (x) { return '<div><b>' + x[0] + '</b><span>' + esc(x[1] || '—') + '</span></div>'; }).join('') + '</div>'); }
+
+/* ============ v156: Pre-Award Technical Verification (SPAF / food tasting), its cycles, and Cancellation of procurement, per the approved mockup v156 ============
+   One window per cycle: Prepare and send · Endorse and route · Result, plus the notice or the letter when the decision needs one. */
+var CANCEL156 = 'Cancellation of procurement', K156_DEC = { again: 'Same supplier again', next: 'Next supplier', rfq2: 'RFQ round 2', rpv: 'Another supplier, new RPV', cancel: 'Cancel' };
+function k156Win(d) { if (k64Tpl(d) !== 'da') { var w = k57Winner(d); return { id: w.id, name: w.name || (k62Sup(w.id) || {}).name || '', amount: w.amount }; }
+  var a = k62M(d, 'price').values || {}, e = k62M(d, 'eligibility').values || {}; return { id: a.supplier || '', name: a.supplierName || (k62Sup(a.supplier) || {}).name || '', amount: e.amount || '' }; }
+function k156Strip(d, w, sup) { var p = d.pr, win = w.querySelector('.kwin'); win.classList.add('k155w', 'k156w'); var o = win.querySelector('.k155s'); if (o) o.remove();
+  win.querySelector('.kwt').insertAdjacentHTML('afterend', '<div class="k155s">' + [['PR', p.PR_No], ['Project', p.Particulars], ['End-user', p.End_User], ['Mode', p.Mode], ['ABC', '₱' + peso(p.ABC)], ['Supplier', sup]].map(function (x) { return '<div><b>' + x[0] + '</b><span>' + esc(x[1] || '—') + '</span></div>'; }).join('') + '</div>'); }
+function k156Say(t, sub, L) { ask({ tone: 'a', title: t, sub: sub, msg: '<ul class="k63ul">' + L.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>', ok: 'OK', cancel: false }); }
+
+/* ---- papers ---- */
+function k156Rows(d, ft, c, a) { var p = d.pr; return (a ? [a] : []).concat([['PR No.', p.PR_No], ['Procurement project', p.Particulars || ''], ['End-user', [p.Office, p.End_User].filter(Boolean).join(' · ')]], c ? [['Supplier', c.supplierName || ''], [ft ? 'Form No.' : 'SPAF Control No.', c.no || '']] : []); }
+function k156Form(d, kind, C, n) { var ft = kind === 'ft', c = Object.assign({}, C); K57K = kind; if (ft) { c.received = C.tasting || ''; c.nEval = String(C.evalBy || '').split(/\s*·\s*/).filter(Boolean).length || ''; }
+  var h = String(k57Paper(d, { kind: kind, stage: 'pre', no: C.no || '' }, c, n - 1)); return ft && C.tasting && C.time ? h.replace('Date and time of evaluation</td><td>' + v5mdy(C.tasting), function (m) { return m + ', ' + esc(C.time); }) : h; }
+function k156El(d, kind, C) { var t = todayISO(), h = v90hLetter(d, { kind: kind }, Object.assign({}, C, { ftWhen: [C.tasting ? k60Date(C.tasting) : '', C.time || ''].filter(Boolean).join(', '), ftWhere: C.venue || '' }), 'el');
+  return kind === 'ft' && C.tasting > t ? h.replace('on or before ' + k60Date(addWorkdays(t, 3)), 'on or before ' + k60Date(addWorkdays(C.tasting, 3))) : h; }   /* the form cannot be due before the tasting */
+function k156Low(s) { s = String(s || '').trim().replace(/\.$/, ''); return s.charAt(0).toLowerCase() + s.slice(1); }
+function k156Ns(d, kind, c) { var ft = kind === 'ft', o = ft ? 'food tasting' : 'sample / proof', da = k64Tpl(d) === 'da';
+  return k60Memo({ date: k60Date(c.nsent || todayISO()), from: (d.memo || {}).from, to: { name: c.supplierName || '', title: 'Authorized Representative' }, subj: 'NOTICE ON THE RESULT OF THE ' + o.toUpperCase() + ' EVALUATION',
+    open: 'This is to inform you that the ' + o + ' you submitted for the following procurement transaction did not pass the evaluation of the end-user:', rows: k156Rows(d, ft, c, ['Notice No.', c.nsNo || '']),
+    body: '<p>Per the end-user’s decision stated in the accomplished form, the Procurement Unit will ' + (da ? 'request a price validation from another supplier' : 'proceed with the evaluation of the next lowest calculated quotation') + '.' + (c.remarks ? ' Findings of the end-user: ' + esc(k156Low(c.remarks)) + '.' : '') + '</p><p>Thank you for your participation.</p>', att: ['Accomplished ' + (ft ? 'Food Tasting Evaluation Form' : 'SPAF') + ' (copy)'] }); }
+function k156Rl(d, kind, c) { var n = {}; ((d.spaf || {}).cycles || []).forEach(function (x) { n[x.supplier] = 1; }); var one = Object.keys(n).length < 2;
+  return k60Memo({ date: k60Date(c.rprep || todayISO()), from: (d.memo || {}).from, to: (d.memo || {}).head, toD: 'Head, ' + (d.pr.End_User || 'End-user'), subj: 'SECOND ROUND OF CANVASS (RFQ ROUND 2)',
+    open: 'This is to inform your office that the ' + (one ? 'single quotation' : 'quotations') + ' received for the following procurement transaction did not pass the pre-award technical verification, and that there is no other quotation within the ABC:', rows: k156Rows(d, kind === 'ft', c, ['Letter No.', c.rlNo || '']),
+    body: '<p>In view thereof, the Procurement Unit will conduct a second round of canvass (RFQ round 2) for the same items. A fresh pre-award technical verification will follow with the result of the second round.</p><p>For your information.</p>' }); }
+function k156Nc(d, V, no) { return k60Memo({ date: k60Date(V.prepared || todayISO()), from: (d.memo || {}).from, to: (d.memo || {}).head, toD: 'Head, ' + (d.pr.End_User || 'End-user'), subj: 'NOTICE OF CANCELLATION OF PROCUREMENT',
+    open: 'This is to inform your office that the following procurement transaction is cancelled at your request, as supported by the document your office submitted:', rows: k156Rows(d, 0, null, ['Notice No.', no || '']),
+    body: '<p><b>Reason:</b> ' + esc(String(V.reason || '').trim().replace(/\.$/, '')) + '. The PR and its supporting papers are returned herewith for your appropriate action. The PR number will not be reused.</p><p>For your information and appropriate action.</p>', att: ['Purchase Request and supporting papers', 'End-user’s supporting document'], ack: K60_ACK }); }
+function k156Pv(name, file, h) { return k63Pv(name, h, file).map(function (x) { return [name + ' · ' + x[0], x[1]]; }); }
+
+/* ---- what comes after a cycle ---- */
+function k156End(r, n) { var s = r.spaf || {}, c = s.cycles[n - 1] || {}, da = k64Tpl(r) === 'da', go, nm;
+  if (c.decision === 'cancel') { nm = CANCEL156; go = function () { K153.cancel(r); }; }
+  else if (c.decision === 'rpv') { nm = 'Request for Price Validation · new supplier'; go = function () { kOpenStep('assess', 'price'); }; }
+  else if (c.decision === 'rfq2') { nm = 'Request for Quotation · round 2'; go = function () { kOpenStep('assess', 'rfqs'); }; }
+  else { nm = 'Pre-Award Technical Verification · cycle ' + (n + 1); go = function () { K153.spaf(r); }; }
+  ask({ tone: 'g', title: 'Cycle ' + n + ' recorded · failed', sub: 'PR ' + r.pr.PR_No + ' · Pre-Award Technical Verification', rows: [['Saved', fmtDT(r.pr.Updated_At)], ['End-user’s decision', esc(K156_DEC[c.decision] || '')]].concat(c.nsNo && (c.decision === 'next' || c.decision === 'rpv') ? [['Notice no.', esc(c.nsNo)]] : c.rlNo && c.decision === 'rfq2' ? [['Letter no.', esc(c.rlNo)]] : []),
+        ok: 'Go to the next step: ' + nm + ' ▶', cancel: 'Close' }).then(function (y) { if (y) { kClose(); S.det.assess = r; go(); } }); }
+
+/* ---- the window ---- */
+K153.spaf = function (d, tab) {
+  if (['svp', 'da'].indexOf(k64Tpl(d)) < 0) return v90SpafOld156(d);
+  var p = d.pr, da = k64Tpl(d) === 'da', s = d.spaf || null, L = (s && s.cycles) || [], W = k156Win(d), n = L.length, last = L[n - 1] || null, wait = s && (s.waitR2 || s.waitRpv); S.det.assess = d;
+  if (wait && !s.again) return k156End(d, n);
+  var fresh = !n || wait;
+  if (fresh && !W.id) { ask({ tone: 'a', title: "You can't open this step yet", sub: 'Pre-Award Technical Verification · finish this first:', msg: '<ul class="k63ul"><li>' + (da ? 'Request for Price Validation' : 'Abstract of canvass') + '</li></ul>', ok: 'OK', cancel: false }); return; }
+  var C = fresh ? { v2: true, v3: true, supplier: W.id, supplierName: W.name, price: W.amount, rank: da ? 'Only quotation' : k57Quotes(d).length > 1 ? '1st (LCQ)' : '1st (SCQ)', round: (d.canvass || {}).round || 1 } : JSON.parse(JSON.stringify(last));
+  var kind = s && n ? (s.kind === 'ft' ? 'ft' : 'spaf') : k57IsFood(p) ? 'ft' : 'spaf', N = fresh ? n + 1 : n, closed = !!(s && (s.closed || s.cancelled)), ro = !!(closed || C.decided), ft = function () { return kind === 'ft'; };
+  /* cycles started in the older window: the "submit by" and tasting dates were kept in one box */
+  if (!C.v3 && !ro && !C.released && !(d.tr || []).some(function (t) { return t.step === 'spaf' && Number(t.idx) === 0 && (!t.picked || t.backKind === 'correction'); }) && !C.returned) { C.v3 = true; C[ft() ? 'tasting' : 'due'] = C[ft() ? 'tasting' : 'due'] || C.received || ''; C.received = ''; }
+  else if (!C.v3) { if (ft()) C.tasting = C.tasting || C.received || ''; else C.due = C.due || C.received || ''; }
+  var o0 = JSON.parse(JSON.stringify(C)); var ev0 = C.evalBy, at0 = 0; if (!C.evalBy) C.evalBy = (L[fresh ? n - 1 : n - 2] || {}).evalBy || 'Head of the end-user · end-user representative · Procurement representative'; if (!C.menuSet) C.menuSet = 'Set A'; if (!C.type) { K57K = kind; C.type = (k57L().types || [])[0] || ''; }
+  if (!C.ck || !C.ck.length) { K57K = kind; C.ck = (k57L().ck || []).map(function (t, i) { return { v: (k57L().na || []).indexOf(i) >= 0 ? 'na' : '' }; }); }
+  if (ro) o0 = JSON.parse(JSON.stringify(C));
+  var att = L.concat(fresh ? [C] : []).filter(function (x) { return x.supplier === C.supplier && (Number(x.round) || 1) === (Number(C.round) || 1); }).length, sup = k62Sup(C.supplier) || {}, sg = String(S.user.name || '').toUpperCase() + '\nProcurement Unit, PRO NCR';
+  var back = !!C.returned && !(d.tr || []).some(function (t) { return t.step === 'spaf' && Number(t.idx) === 0 && t.back && !t.picked; }) || C.how === 'email';
+  var nx = s ? s.nx : null, r2 = ((d.canvass || {}).round || 1) > 1, via = { s: 'KAIROS', n: 'KAIROS' }, files = { s: [], n: [] }, F;
+  var failed = function () { return C.result === 'Failed'; }, doc = function () { return ft() ? 'Food Tasting Evaluation Form' : 'SPAF'; }, pr2 = esc(p.Particulars || '');
+  var extra = function () { return !failed() ? '' : C.decision === 'next' || C.decision === 'rpv' ? 'Notice to the supplier' : C.decision === 'rfq2' ? 'Letter to the end-user' : ''; };
+  var M = { s: { key: 'sent', label: 'Date sent to supplier', ph: function () { return ft() ? 'Choose or drop the form and approved menu' : 'Choose or drop the SPAF and technical specifications'; },
+      get: function () { return { to: firstEmailC(sup.email || ''), cc: (S.v6me || {}).email || '', subject: p.PR_No + ' | ' + (ft() ? 'Food tasting' : 'Submission of sample (SPAF)') + ' – ' + (C.supplierName || ''),
+        body: 'Dear Sir/Madam,\n\nRelative to your quotation for the ' + (p.Particulars || '') + ', kindly ' + (ft() ? 'prepare a food tasting of the items in your quotation on ' + (k60Date(C.tasting) || '') + (C.time ? ', ' + C.time : '') + (C.venue ? ', at ' + C.venue : '') + ',' : 'submit a sample / proof of the items in your quotation on or before ' + (k60Date(C.due) || '')) + ' for evaluation by the end-user' + (ft() ? '. The evaluation form is attached for your reference.' : ', together with the attached SPAF form duly signed.') + '\n\nPlease use the “Reply All” function in all succeeding correspondence.\n\nThank you.\n\nRespectfully yours,\n' + sg }; } },
+    n: { key: 'nsent', label: 'Date sent to supplier', ph: function () { return 'Choose or drop the signed notice'; },
+      get: function () { return { to: firstEmailC(sup.email || ''), cc: (S.v6me || {}).email || '', subject: p.PR_No + ' | Result of the ' + (ft() ? 'food tasting' : 'sample') + ' evaluation', body: 'Dear Sir/Madam,\n\nAttached is our notice ' + (C.nsNo || '') + ' on the result of the ' + (ft() ? 'food tasting' : 'sample / proof') + ' evaluation for the ' + (p.Particulars || '') + '.\n\nThank you for your participation.\n\nRespectfully yours,\n' + sg }; } } };
+  var send = function (q) { var m = M[q].get(), at = C[q + 'At'], cp = function (l, v, w) { return k62Row(l, '<div class="k63cp"><div class="k63ro">' + esc(v || '—') + '</div><button type="button" class="btn" data-k156cp="' + q + '|' + w + '">Copy</button></div>'); };
+    var vv = {}; vv['via' + q] = via[q]; return k153G(vv, 'via' + q, 'Send by', [['KAIROS', 'Send from KAIROS'], ['Gmail', 'Copy to Gmail']]) + (via[q] === 'KAIROS' ? k62Row('To', '<div class="k63ro">' + esc(m.to ? m.to + ' · ' + C.supplierName : 'No email in the Supplier Directory for ' + C.supplierName) + '</div>') +
+      k62Row('Attachments', '<label class="k62up"><input type="file" data-k156f="' + q + '" multiple hidden><span id="k156b' + q + '">' + (files[q].length ? '✓ ' + esc(files[q].join(', ')) : '⇪ ' + esc(M[q].ph())) + '</span></label>') + k62Row('', '<button type="button" class="btn" data-k156s="' + q + '">Send</button>' + (at ? ' <span class="ok">✓ sent ' + esc(fmtDT(at)) + '</span>' : ''))
+      : cp('Email address', m.to, 'to') + cp('Subject', m.subject, 'subject') + cp('Message', 'Template message (not shown)', 'body')) + k153D(C, M[q].key, M[q].label); };
+  var opts = function () { var nm = C.supplierName || 'the supplier', out = [['again', ft() ? 'Same supplier again · revised menu' : 'Same supplier again · new sample', 'Cycle ' + (N + 1) + ', attempt ' + (att + 1) + ' with ' + nm, 1]];
+    if (da) out.push(['rpv', 'Another supplier · new Request for Price Validation', 'Needs a notice to ' + nm + '.', 1]);
+    else out.push(['next', 'Move to the next supplier', nx ? nx.name + ' · ₱' + v5pe(nx.amount) + ' · needs a notice to ' + nm : 'There is no other quotation within the ABC.', !!nx], ['rfq2', 'No other supplier · RFQ round 2', nx ? 'Only when there is no next supplier.' : r2 ? 'Round 2 is already used.' : 'Canvass again, with a letter to the end-user.', !nx && !r2]);
+    out.push(['cancel', 'Cancel the procurement', (!da && !nx && r2 ? 'Recommended: no supplier is left after two rounds. ' : '') + 'Needs the end-user’s supporting document. Opens Cancellation of procurement.', 1]); return out; };
+  var hist = function () { var H = L.slice(0, fresh ? n : n - 1); return H.length ? '<label>Earlier cycles</label><div><table class="k63tx k156h"><tr><th style="width:54px">Cycle</th><th>Supplier</th><th style="width:66px">Result</th><th>End-user’s decision</th></tr>' + H.map(function (x, i) { return '<tr><td>' + (i + 1) + '</td><td>' + esc(x.supplierName || '') + '</td><td class="red">' + esc(x.result || '—') + '</td><td>' + esc(K156_DEC[x.decision] || '—') + '</td></tr>'; }).join('') + '</table></div>' : ''; };
+  var body = function (t) { var h = ''; at0 = t;
+    if (t === 0) h = k153G({ k: kind }, 'k', 'Form', [['spaf', 'SPAF (goods)'], ['ft', 'Food tasting (meals)']], '', n > 0) + k153R(da ? 'Supplier’s quotation' : /SCQ/.test(C.rank || '') ? 'Single calculated quotation' : /^Next/.test(C.rank || '') ? 'Next lowest quotation' : 'Lowest calculated quotation', (C.supplierName || '') + (C.price ? ' · ₱' + v5pe(String(C.price).replace(/,/g, '')) : '')) + k153D(C, 'requested', 'Date prepared') +
+      (ft() ? k153D(C, 'tasting', 'Date of food tasting', '', 1) + k153T(C, 'time', 'Time', 'e.g. 10:00 AM') + k153T(C, 'venue', 'Venue of the food tasting') + k153G(C, 'menuSet', 'Menu set', ['Set A', 'Set B', 'Set C']) : k153D(C, 'due', 'Sample to submit by', '', 1)) + send('s');
+    if (t === 1) h = (ft() ? k153R('Food tasting', C.tasting ? fmtDate(C.tasting) + [C.time ? ', ' + C.time : '', C.venue ? ' · ' + C.venue : '', ' · ' + C.menuSet].join('') : '', 'Printed on the endorsement and on the form.') : k153D(C, 'received', 'Date sample and signed SPAF received') + k153Up(C, 'supScan', 'supUrl', 'Signed SPAF from the supplier', 'Choose or drop the scan', 'Optional')) + k153T(C, 'evalBy', 'Evaluators', '', 'Up to 3.') +
+      k62Row('Routing to the end-user', k153Route(d, 'spaf', 'assess', 'unlocks the next tab', (s && !fresh && (s.need || []).length ? 'Save this first: ' + s.need.join(', ') + '.' : ft() ? 'The routing opens after the invitation is sent and this tab is saved.' : 'The routing opens after the sample is received and this tab is saved.'), 0)) + k153R('Form due back', C.released ? fmtDate(addWorkdays(C.released, 3)) : '', '3 working days from the release to the end-user.');
+    if (t === 2) { h = k153Fd(C, 'returned', 'Date form returned') + k153D(C, 'evaluated', 'Date evaluated') + k153G(C, 'result', 'Result', ['Passed', 'Failed']) +
+        (failed() ? k62Row('End-user’s decision', '<div class="k156d">' + opts().map(function (x) { return '<button type="button" data-k153g="decision|' + x[0] + '" class="' + (C.decision === x[0] ? 'on' : '') + '"' + (x[3] ? '' : ' disabled') + '><i></i><b>' + esc(x[1]) + '</b><small>' + esc(x[2]) + '</small></button>'; }).join('') + '</div>', 'As stated in the signed form.') + k62Row('Findings', '<textarea data-k="remarks" placeholder="Optional">' + esc(C.remarks || '') + '</textarea>') : '') +
+        k153Up(C, 'scanName', 'docUrl', 'Signed form', ft() ? 'Choose or drop the signed evaluation form' : 'Choose or drop the signed SPAF', 'Optional');
+      if (!back && !ro) return '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab 2.</div><fieldset disabled class="k153lk">' + h + '</fieldset>' + hist(); }
+    if (t === 3) h = C.decision === 'rfq2' ? k153R('Letter no.', C.rlNo || 'given on save') + k153R('Reason', 'No other quotation within the ABC') + k153D(C, 'rprep', 'Date prepared') + k62Row('Routing to the end-user', k153Route(d, 'spaf', 'assess', 'completes this cycle and opens RFQ round 2', 'The routing opens after this tab is saved.', 2)) + k153Fd(C, 'rsent', 'Date released to end-user')
+      : k153R('Notice no.', C.nsNo || 'given on save') + k153R('Reason', 'Did not pass the ' + (ft() ? 'food tasting' : 'sample evaluation')) + send('n');
+    return (ro ? '<fieldset disabled class="k153lk">' + h + '</fieldset>' : h) + (t === 2 ? hist() : ''); };
+  var print = function (t) { var fm = function () { return k156Pv(doc(), (C.no || doc()) + ' ' + p.PR_No, k156Form(d, kind, C, N)); }, X = function () { return C.decision === 'rfq2' ? k156Pv('Letter to the end-user', 'Letter to the end-user ' + (C.rlNo || p.PR_No), k156Rl(d, kind, C)) : k156Pv('Notice to the supplier', 'Notice to the supplier ' + (C.nsNo || p.PR_No), k156Ns(d, kind, C)); };
+    return t === 0 ? fm() : t === 1 ? k156Pv('Endorsement', 'Endorsement ' + p.PR_No, k156El(d, kind, C)).concat(fm()) : extra() ? X() : null; };
+  var post = function (V, draft, go) {
+    var was = n; if (at0 === 0 && !ev0) { V = Object.assign({}, V); V.evalBy = ''; }   // the evaluators are saved with their own tab
+    return call('saveSpaf', S.token, p.PR_No, { kind: kind, cycles: L.slice(0, fresh ? n : n - 1).concat([V]) }, '').then(function (r) {
+      var R = r.spaf || {}, m = R.cycles.length, lc = R.cycles[m - 1] || {}, ended = !fresh && m > was || R.waitRpv || R.waitCancel && !go;
+      F._end = ended ? was || 1 : 0;
+      setTimeout(function () { if (ended) k156End(r, was || 1); else if (!draft && !R.closed && !document.querySelector('.kd-ov')) { var mi = (R.miss || []); if (mi.length && !(lc.decision === 'rfq2' && lc.rprep && R.lready)) k156Say('Saved, but this step is not complete yet', 'To finish Pre-Award Technical Verification:', mi); } }, 420);
+      return r; }); };
+  var start = tab != null ? tab : ro ? 2 : !back ? (s && !fresh && C.sent ? 1 : 0) : extra() && (C.nsNo || C.rlNo) ? 3 : 2;
+  F = k153Win(d, 'spaf', start, { title: 'Pre-Award Technical Verification', sub: 'Cycle ' + N + ' · attempt ' + att + ' with this supplier' + (Number(C.round) > 1 ? ' · RFQ round 2' : ''), pill: function () { return [ft() ? 'Form no.' : 'SPAF no.', C.no || 'given on save']; }, V: C, orig: o0, tabs: [], start: function () { return start; }, save: post, body: body, print: print,
+    same: function () { if (s && s.closed) { k40Show(d, 'spaf'); return; } if (s && s.waitCancel) { k156End(d, n); return; } k156Say('Nothing new to save · this step is not complete yet', 'To finish Pre-Award Technical Verification:', (s && s.miss) || []); },
+    tabsOf: function () { return ['Prepare and send', 'Endorse and route', 'Result'].concat(extra() ? [extra()] : []); },
+    reopen: function (r, t) { if (F._end) return; var R = r.spaf || {}; K153.spaf(r, R.closed ? 2 : t === 2 && !back ? 1 : t); },
+    click: function (e, paint) { var t = e.target, b;
+      if ((b = t.closest('[data-k153g]')) && !b.disabled) { var a = b.dataset.k153g.split('|'); if (a[0] === 'k') { kind = a[1]; K57K = kind; C.type = (k57L().types || [])[0] || ''; C.ck = k57L().ck.map(function (z, i) { return { v: (k57L().na || []).indexOf(i) >= 0 ? 'na' : '' }; }); } else if (/^via/.test(a[0])) via[a[0].slice(3)] = a[1]; else { C[a[0]] = a[1]; if (a[0] === 'result' && a[1] === 'Passed') delete C.decision; } paint(); return true; }
+      if ((b = t.closest('[data-k156cp]'))) { var q = b.dataset.k156cp.split('|'); k63Copy(M[q[0]].get()[q[1]]); return true; }
+      if ((b = t.closest('[data-k156s]'))) { var k = b.dataset.k156s, m = M[k].get(); if (!m.to) { notify('w', 'No email address', 'Add the email of ' + C.supplierName + ' in the Supplier Directory first.'); return true; } if (!files[k].length) { notify('w', 'Attach the files first', M[k].ph() + '.'); return true; }
+        if (k === 'n' && !C.nsNo) { notify('w', 'Save first', 'KAIROS gives the notice its number on save.'); return true; }
+        busy(b, true, 'Sending…'); call('sendTransmittal', S.token, p.PR_No, { kind: k === 's' ? 'tv' : 'ns', to: m.to, cc: m.cc, subject: m.subject, body: m.body, docs: [], prFiles: files[k] }).then(function (r) { C[k + 'At'] = String(r.at || ''); if (!C[M[k].key]) C[M[k].key] = String(r.at || todayISO()).slice(0, 10); notify('s', 'Sent to ' + r.to, 'The date is filled in; press Save.'); paint(); })
+          .catch(function (er) { busy(b, false); notify('e', "Couldn't send", er.message); }); return true; } },
+    change: function (e, paint) { var t = e.target, q = t.dataset.k156f; if (!q) return; k63Upload(d, t.files, $('k156b' + q), function (r) { r.forEach(function (f) { if (files[q].length < 4 && files[q].indexOf(f.name) < 0) files[q].push(f.name); }); paint(); }); return true; } });
+  k156Strip(d, F.w, C.supplierName); return F;
+};
+
+/* ---- Cancellation of procurement ---- */
+K153.cancel = function (d, tab) {
+  var x = k62M(d, 'cancel'), v0 = x.values || {}, ok = v0.ok === 'Yes', p = d.pr, V = Object.assign({}, v0), sp = ((d.spaf || {}).cycles || []).slice(-1)[0], W = sp ? sp.supplierName : k156Win(d).name, back = ok && k153In(d, 'cancel', 'assess'), F; S.det.assess = d;
+  if (!V.at) V.at = ((kNext156(d, 'assess') || {}).ms || {}).name || '';
+  var o0 = JSON.parse(JSON.stringify(V)), start = tab != null ? tab : back ? 1 : 0;
+  var rows = [function () { var h = k153R('Cancelled at', V.at) + k153D(V, 'asked', 'Date the end-user’s request was received') + k153Up(V, 'doc', 'docUrl', 'End-user’s supporting document', 'Choose or drop the letter (required)') + k62Row('Reason', '<textarea data-k="reason">' + esc(V.reason || '') + '</textarea>') + k153D(V, 'prepared', 'Date prepared'), rt = k62Row('Routing to the end-user', k153Route(d, 'cancel', 'assess', 'unlocks the next tab', 'The routing opens after the cancellation is saved.'));
+      return (ok ? '<fieldset disabled class="k153lk">' + h + '</fieldset>' : h) + rt; },
+    function () { var h = k153Fd(V, 'released', 'Date released to end-user') + k153T(V, 'rcvdBy', 'Received by', 'Name on the receiving copy') + k153R('PR status', ok ? 'Cancelled' : 'In process'); return back ? h : '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab 1.</div><fieldset disabled class="k153lk">' + h + '</fieldset>'; }];
+  var miss = function () { return [['asked', 'Date the end-user’s request was received'], ['doc', 'End-user’s supporting document'], ['reason', 'Reason'], ['prepared', 'Date prepared']].filter(function (k) { return !String(V[k[0]] || '').trim(); }).map(function (k) { return k[1]; }); };
+  var left = function () { var L = ok ? [] : miss().concat(['The cancellation is not confirmed yet (Save ▾, Save and go to the next tab)']); if (!back) L.push('Received from RP · Notice of cancellation and PR papers'); if (!String(V.rcvdBy || '').trim()) L.push('Received by'); return L; };
+  var put = function (yes) { return call('saveCancel', S.token, p.PR_No, V, !!yes); };
+  F = k153Win(d, 'cancel', start, { title: CANCEL156, sub: 'Requested by the end-user · ' + (p.End_User || p.Office || ''), pill: ['Notice no.', x.docNo || 'given on save'], V: V, orig: o0, tabs: [], start: function () { return start; }, tabsOf: function () { return ['Prepare and route', 'Result']; },
+    body: function (t) { return rows[t](); }, print: function (t) { return t === 0 ? k156Pv('Notice of cancellation', 'Notice of cancellation ' + (x.docNo || p.PR_No), k156Nc(d, V, x.docNo)) : null; },
+    force: function (go) { return go && !ok; }, same: function () { if (x.done) k40Show(d, 'cancel'); else k156Say('Nothing new to save · this step is not complete yet', 'To finish ' + CANCEL156 + ':', left()); },
+    save: function (V2, draft, go) { var tell = function (t, s, L) { setTimeout(function () { k156Say(t, s, L); }, 420); };
+      if (ok) return put().then(function (r) { if (!k62M(r, 'cancel').done) tell('Saved, but this step is not complete yet', 'To finish ' + CANCEL156 + ':', left()); return r; });
+      if (!go) return put();
+      var m = miss(); if (m.length) { F._stay = 1; return put().then(function (r) { tell('Saved, but the procurement is not cancelled yet', 'To cancel the procurement:', m); return r; }); }
+      if (d.cx && d.cx.out) { k156Out(); return Promise.resolve(null); }
+      return ask({ tone: 'r', icon: 'warn', title: 'Cancel the procurement of PR ' + p.PR_No + '?', sub: [p.Particulars, p.End_User].filter(Boolean).join(' · '), msg: '<ul class="k63ul"><li>The PR becomes Cancelled and no other milestone opens.</li><li>The PR number will not be used again.</li><li>KAIROS gives the Notice of cancellation its number.</li><li>This cannot be undone.</li></ul>', ok: 'Cancel the procurement', cancel: 'Go back' }).then(function (y) { if (!y) return null; F._stay = 1; return put(1); }); },
+    reopen: function (r, t) { K153.cancel(r, F._stay ? 0 : t); }, click: function () {}, change: function () {} });
+  k156Strip(d, F.w, W); return F;
+};
+function k156Out() { ask({ tone: 'a', title: 'The papers are still out', msg: 'Press <b>Received from RP ▶</b> first. Then you can cancel the procurement.', ok: 'OK', cancel: false }); }
+function k156Start(d) { var cx = d.cx || {}, nx = kNext156(d, 'assess');
+  if (cx.late) return ask({ tone: 'a', title: 'It is too late to cancel here', msg: 'The ' + esc(cx.late) + ' is already signed.', ok: 'OK', cancel: false });
+  if (cx.out) return k156Out();
+  ask({ tone: 'a', title: 'Start the cancellation of PR ' + d.pr.PR_No + '?', sub: 'Now at: ' + ((nx && nx.ms && nx.ms.name) || ''), msg: 'This opens the Cancellation of procurement window. You need the end-user’s supporting document. Nothing is cancelled until you confirm there.', ok: 'Open the window ▶', cancel: 'Go back' }).then(function (y) { if (y) K153.cancel(d); }); }
+function k156CanCancel(d) { var p = d && d.pr, R = (S.user && S.user.roles) || []; return !!(p && d.cx && !k62M(d, 'cancel').id && (String(p.Processor).toLowerCase() === String(S.user.name).toLowerCase() || R.indexOf('Admin') >= 0 || R.indexOf('Supervisor') >= 0)); }
+kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, arguments);
+  try { if (view !== 'post') { var el = $('kRecA'), d = S.det.assess; if (el) { var old = el.querySelector('[data-k156c]'); if (old) old.remove(); var kmb = el.querySelector('.kmb');
+    if (kmb && k156CanCancel(d)) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn hidden'; b.style.display = 'none'; b.dataset.more = 'Other'; b.dataset.k156c = '1'; b.textContent = 'Cancel the procurement'; b.onclick = function () { k156Start(S.det.assess); }; kmb.parentNode.appendChild(b); } } } } catch (e) { console.log('cancel action', e); }
+  return r; }; })(kRecDraw);
+/* the next step of a PR being cancelled is its cancellation */
+var kNext156 = kNext;
+kNext = function (d, view) { try { if (view !== 'post' && d && d.pr) { var x = k62M(d, 'cancel'); if (x.id && !x.done && (d.pr.Status === ST.CANC || (d.spaf && d.spaf.waitCancel))) return { ms: x }; if (x.id && d.pr.Status === ST.CANC) return null; } } catch (e) {} return kNext156.apply(this, arguments); };
+jrModel = (function (orig) { return function (d, view) { var M = orig.apply(this, arguments);
+  try { if (d.spaf && d.spaf.waitCancel) M.forEach(function (s) { if (s.id === 'spaf') s.state = 'done'; else if (s.id === 'cancel') s.state = 'now'; else if (s.state === 'now') s.state = 'todo'; });
+    if (d.rpvOld && d.rpvOld.length) M.forEach(function (s) { if (s.id === 'price') s.sub = [s.sub, 'earlier: ' + d.rpvOld.map(function (z) { return z.name + (z.no ? ' (' + z.no + ')' : ''); }).join(', ')].filter(Boolean).join(' · '); }); } catch (e) {} return M; }; })(jrModel);
+var v90SpafOld156 = v90Spaf;
+v90Spaf = k57Spaf = k66Tv = function (d, a, t) { return K153.spaf(d, typeof t === 'number' ? t : undefined); };
 
 /* ============ v128: locked steps (all modes, approved 1 Jan 2027) — a step whose earlier steps are not done yet opens a dialog
    listing what has to be done first, with a button that goes there. A step already started or done still opens. ============ */
@@ -19228,6 +19480,19 @@ body:has(.kov) #k59cards{display:none}
 .k155w .k62g>label,.k155w .k153lk>label{line-height:1.35!important;padding-top:6px}
 @media(max-width:760px){.k155s{grid-template-columns:minmax(0,1fr)}.k155w .k62g>label,.k155w .k153lk>label{padding-top:0}}
 </style><!--/v155psdbm-->
+<style id="v156tv">
+.k156w textarea{width:100%;min-height:52px;resize:vertical}
+.k156d{border:1px solid var(--k156l,rgba(128,128,128,.45));border-radius:6px;overflow:hidden}
+.k156d button{display:grid;grid-template-columns:16px minmax(0,1fr);gap:0 8px;width:100%;text-align:left;border:0;border-bottom:1px solid rgba(128,128,128,.25);border-radius:0;background:none;color:inherit;font:inherit;padding:6px 8px;cursor:pointer}
+.k156d button:last-child{border-bottom:0}
+.k156d i{width:12px;height:12px;margin-top:1px;border:1px solid var(--muted);border-radius:50%;box-sizing:border-box}
+.k156d b{font-weight:400}.k156d .on b{font-weight:700}.k156d .on i{border:4px solid var(--primary,#b87333)}.k156d .on{background:rgba(128,128,128,.12)}
+.k156d small{grid-column:2;color:var(--muted);font-size:10px;margin-top:1px}
+.k156d button:disabled{opacity:.55;cursor:default}
+.k156h{width:100%}
+@media(max-width:760px){.k156d button{padding:10px 8px}.k156w .k62g textarea{font-size:16px}}
+.k60l table.k60mt td{white-space:normal}
+</style><!--/v156tv-->
 <style id="textsize">
 .ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
 #lkBot .lkn:not(:empty){font-size:10px}
