@@ -2290,7 +2290,9 @@ function refreshNext_(r, at, extra) {
   var pdone = processed && !postO.length && A.some(function (x) { return x.lane === 'post'; });
   if (pdone && !r.Post_Done_At) o.Post_Done_At = at;
   if (!pdone && r.Post_Done_At) o.Post_Done_At = '';
-  var open = procO.length + postO.length;   // v90e: PU's job ends at the handover; pre-delivery does not hold it up
+  /* v154: the PR completes only when the SNOD / SNOSS and the memos are recorded too. A PR already Completed stays so until one of them is started. */
+  var begun = A.some(function (x) { return x.lane === 'deliv' && Object.keys(x.values || {}).some(function (k) { return String(x.values[k] == null ? '' : x.values[k]).trim() !== ''; }); });
+  var open = procO.length + postO.length + (r.Status !== ST.DONE || begun ? delO.length : 0);
   if (!open && r.Status === ST.PROC) {
     o.Status = ST.DONE; o.Completed_At = at; o.Custody = 'End-user';
     log_('KAIROS', r.PR_No, 'Procurement completed', 'All milestones done');
@@ -8326,12 +8328,12 @@ function kTasks() {
       if (st === ST.REL) add(r, 'Acknowledge receipt', 'receipt', 'assess', r.Processor);
       else if (st === ST.ASSESS) add(r, 'Assess PR', 'assess', 'assess', r.Processor);
       else if (st === ST.ACK) add(r, 'Record solicitation / routing', 'action', 'assess', r.Processor);
-      else if (st === ST.PROC && !r.Processed_At && r.Next_Step) add(r, r.Next_Step, 'action', 'assess', r.Processor);
+      else if (r.Next_Step && (st === ST.PROC || st === ST.DONE && r.Turn && r.Turn.r)) add(r, r.Next_Step, 'action', 'assess', r.Processor);
     }
     if (has('Post-procurement') && r.Processed_At && r.Post_Next && st !== ST.DONE) add(r, r.Post_Next, 'action', 'post');
     (r.Papers_Back || []).forEach(function (b) { if (String(b.to).toLowerCase() === u.name.toLowerCase()) add(r, 'Papers back from ' + b.from + ': ' + b.doc + ' · with RP', 'receipt', 'papers', b.to); });
   });
-  out.forEach(function (t) { var r = t.r, since = r.Status === ST.PROC ? (r.Processed_At && t.go === 'post' ? r.Post_Since || r.Processed_At : r.Step_Since) : r.Status === ST.ASSESS ? r.Handover_At : r.Status === ST.REL ? r.Released_At : r.Assessed_At || r.Date_Received;
+  out.forEach(function (t) { var r = t.r, since = r.Status === ST.PROC || r.Status === ST.DONE ? (r.Processed_At && t.go === 'post' ? r.Post_Since || r.Processed_At : r.Step_Since) : r.Status === ST.ASSESS ? r.Handover_At : r.Status === ST.REL ? r.Released_At : r.Assessed_At || r.Date_Received;
     t.since = since; t.days = wdaysSince(since); });
   out.sort(function (a, b) { return String(a.since || '').localeCompare(String(b.since || '')); });
   return out;
@@ -9559,7 +9561,7 @@ function printSlip(html, after) {
   $('printArea').innerHTML = html; document.body.classList.add('printing');
   var done = function () { document.body.classList.remove('printing'); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done);
-  window.print(); setTimeout(done, 1500);
+  window.print(); setTimeout(function () { window.addEventListener('pointerdown', done, { once: true, capture: true }); }, 500);
   if (after) after();
 }
 function renderSlipDetail() {
@@ -15508,7 +15510,7 @@ notify = (function (orig) { return function (type) { var r = orig.apply(this, ar
   if (S.v90sc && Date.now() - S.v90sc.t < 25000) { if (type === 's') { S.v90sc.ok = true; } else if (type === 'e' || type === 'w') S.v90sc.bad = true; }
   return r; }; })(notify);
 document.addEventListener('click', function (e) {
-  var pm = e.target.closest('[data-v90pm]'); if (pm) { e.preventDefault(); e.stopPropagation(); v90Menu(pm.parentNode); return; }
+  var pm = e.target.closest('[data-v90pm]'); if (pm && !pm.closest('.v90slip')) { e.preventDefault(); e.stopPropagation(); v90Menu(pm.parentNode); return; }
   if (e.target.closest('[data-v90sc]')) { e.preventDefault(); e.stopPropagation(); return; }
   if (!e.target.closest('.v90pmw,.v90svw')) [].forEach.call(document.querySelectorAll('.v90pm'), function (m) { m.remove(); });
 }, true);
@@ -17454,15 +17456,16 @@ function k63Pick(key, id, ph) { var s = k62Sup(id); return '<div class="k63pk" d
 function k63PickList(box, q) { q = String(q || '').trim().toLowerCase(); var L = (S.sup || []).filter(function (z) { return !q || (String(z.name) + ' ' + (z.email || '') + ' ' + (z.id || '')).toLowerCase().indexOf(q) >= 0; }).slice(0, 8);
   box.querySelector('.k63pkl').innerHTML = L.map(function (z) { return '<div class="k63po" data-k63po="' + esc(z.id) + '"><b>' + esc(z.name) + '</b><small>' + esc([z.id, z.email, z.addr].filter(Boolean).join(' · ')) + '</small></div>'; }).join('') +
     (q ? '<div class="k63po k63pn" data-k63pn="1">+ Add “' + esc(box.querySelector('.k63pki').value.trim()) + '” as a new supplier</div>' : '') + (!L.length && !q ? '<div class="k63po"><small>No suppliers yet</small></div>' : '');
-  box.classList.add('open'); }
+  box.classList.add('open'); k63PickSee(box); }
+function k63PickSee(box) { try { box.querySelector('.k63pkl').scrollIntoView({ block: 'nearest' }); } catch (e) {} }
 function k63PickSend(box, id) { box.classList.remove('open'); var s = k62Sup(id); box.querySelector('.k63pki').value = s ? s.name : ''; box.dispatchEvent(new CustomEvent('k63pick', { bubbles: true, detail: { key: box.dataset.k63pk, id: id } })); }
-document.addEventListener('input', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (b && e.target.classList.contains('k63pki')) k63PickList(b, e.target.value); });
-document.addEventListener('focusin', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (b && e.target.classList.contains('k63pki')) { if (!(S.sup || []).length) loadSuppliers().then(function () { k63PickList(b, e.target.value); }).catch(function () {}); else k63PickList(b, e.target.value); } });
+document.addEventListener('input', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (!b || !e.target.classList.contains('k63pki')) return; if (S.sup) k63PickList(b, e.target.value); else loadSuppliers().then(function () { if (b.isConnected) k63PickList(b, e.target.value); }).catch(fail("Couldn't load the Supplier Directory")); });
+document.addEventListener('focusin', function (e) { var b = e.target.closest && e.target.closest('.k63pk'); if (b && e.target.classList.contains('k63pki')) { if (!(S.sup || []).length) loadSuppliers().then(function () { k63PickList(b, e.target.value); }).catch(fail("Couldn't load the Supplier Directory")); else k63PickList(b, e.target.value); } });
 document.addEventListener('click', function (e) { var o = e.target.closest && e.target.closest('[data-k63po],[data-k63pn],[data-k63ns],[data-k63nc]'), b = e.target.closest && e.target.closest('.k63pk');
   document.querySelectorAll('.k63pk.open').forEach(function (x) { if (x !== b) x.classList.remove('open'); });
   if (!o || !b) return; e.preventDefault(); e.stopPropagation();
   if (o.dataset.k63po) { k63PickSend(b, o.dataset.k63po); return; }
-  if (o.dataset.k63pn) { var nm = b.querySelector('.k63pki').value.trim(); b.querySelector('.k63pkl').innerHTML = '<div class="k63nf"><b>New supplier · saved to the Supplier Directory</b><div class="k63g2"><label>Company name</label><input data-nf="name" value="' + esc(nm) + '"><label>Email</label><input data-nf="email"><label>Address</label><input data-nf="addr"><label>Telephone / mobile</label><input data-nf="tel"></div><div style="text-align:right;margin-top:6px"><button type="button" class="btn" data-k63nc="1">Cancel</button> <button type="button" class="btn primary" data-k63ns="1">Save to the directory</button></div></div>'; return; }
+  if (o.dataset.k63pn) { var nm = b.querySelector('.k63pki').value.trim(); b.querySelector('.k63pkl').innerHTML = '<div class="k63nf"><b>New supplier · saved to the Supplier Directory</b><div class="k63g2"><label>Company name</label><input data-nf="name" value="' + esc(nm) + '"><label>Email</label><input data-nf="email"><label>Address</label><input data-nf="addr"><label>Telephone / mobile</label><input data-nf="tel"></div><div style="text-align:right;margin-top:6px"><button type="button" class="btn" data-k63nc="1">Cancel</button> <button type="button" class="btn primary" data-k63ns="1">Save to the directory</button></div></div>'; k63PickSee(b); return; }
   if (o.dataset.k63nc) { b.classList.remove('open'); return; }
   if (o.dataset.k63ns) { var g = function (k) { var x = b.querySelector('[data-nf="' + k + '"]'); return x ? x.value.trim() : ''; }; if (!g('name')) { notify('w', 'Type the company name', ''); return; } busy(o, true, 'Saving…');
     call('addSupplierQuick', S.token, { name: g('name'), email: g('email'), addr: g('addr'), tel: g('tel') }).then(function (r) { S.sup = r.list || S.sup; notify('s', 'Added to the Supplier Directory', g('name') + (r.savedId ? ' · ' + r.savedId : '')); k63PickSend(b, r.savedId); })
@@ -18146,7 +18149,9 @@ function k153Key(r, x) { var v = x.values || {}, f = function (k) { return v[k] 
     endorse: ['Endorsed', f('enduser')], filecopy: ['File location', v.loc || ''], coatx: ['Out to COA', [f('date'), v.rcvd].filter(Boolean).join(' · ')], impl: ['Endorsed to', v.to || ''] }[x.id];
   return o && o[1] ? [o] : []; }
 function k153Next(r, x) { var l = laneOf(x), ms = r.ms || [];
-  if (l === 'post') return ms.filter(function (y) { return laneOf(y) === 'post' && y.applicable !== false && !y.done; })[0] || null;
+  var mine = r.pr && (r.pr.Processor === S.user.name || S.user.roles.indexOf('Admin') >= 0), dl = ms.filter(function (y) { return laneOf(y) === 'deliv' && y.applicable !== false && !y.done; })[0] || null;
+  if (l === 'post') return ms.filter(function (y) { return laneOf(y) === 'post' && y.applicable !== false && !y.done; })[0] || (mine ? dl : null);
+  if (l === 'deliv' && dl) return dl;
   if (ms.some(function (y) { return laneOf(y) === 'proc' && y.applicable !== false && !y.done; })) return null;
   var T = r.turnover; if (r.pr && r.pr.Processed_At && String(r.pr.Processed_At).slice(0, 10) >= '2026-12-20' && !(T && T.handedAt)) return { id: 'turn', name: 'Turnover to post-procurement' };
   return l === 'proc' ? ms.filter(function (y) { return laneOf(y) === 'deliv' && y.applicable !== false && !y.done; })[0] || null : null; }
@@ -19137,7 +19142,7 @@ body:has(.kov) #k59cards{display:none}
       (c.ms || []).forEach(function (m) { steps.push({ name: m.name, done: m.done, at: m.doneAt }); });
       steps.push({ name: 'Completed', done: r.Status === ST.DONE, at: r.Completed_At });
     }
-    if (r.Status === ST.DONE) steps.forEach(function (s) { s.done = true; });
+    if (r.Status === ST.DONE && !(r.Turn && r.Turn.r && r.Next_Step)) steps.forEach(function (s) { s.done = true; });
     var cur = -1; if (!off) for (var i = 0; i < steps.length; i++) if (!steps[i].done) { cur = i; break; }
     var since = r.Step_Since || (cur > 0 ? steps[cur - 1].at : r.Date_Received), who = r.Custody && r.Custody !== '-' ? 'With ' + r.Custody : '';
     var now = off || !unit ? st : r.Status === ST.DONE ? 'Completed' : cur < 0 ? st : steps[cur].name;
@@ -19166,5 +19171,16 @@ body:has(.kov) #k59cards{display:none}
 })();
 </script>
 <!--/regprogress-->
+<style id="v154fix">
+/* the supplier list was cut off inside tables */
+.kov table td:has(.k63pk,.sugw,.v90pmw){overflow:visible!important}
+/* only the paper prints, never the KAIROS screen (the side-menu layout was winning over the old rule) */
+@media print{
+ html body.printing>:not(#printArea):not(#_a):not(#_b):not(#_c){display:none!important}
+ html:has(body.printing),html body.printing{background:#fff!important;color-scheme:light!important;height:auto!important;min-height:0!important;overflow:visible!important;margin:0!important;padding:0!important}
+ html body.printing #printArea{display:block!important}
+}
+.k5 table th:first-child,.k5 table td.n{white-space:nowrap!important;overflow-wrap:normal!important}
+</style><!--/v154fix-->
 </body>
 </html>
