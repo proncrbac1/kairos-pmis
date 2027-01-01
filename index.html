@@ -8200,19 +8200,16 @@ body.v25.lk-docked #appView main{flex:1 1 0!important;min-height:0;overflow:auto
 
    <!-- reports (processors, supervisor, admin, report preparer) -->
    <div id="supView" class="view hidden">
-    <div class="wk supwk">
-      <section class="card detail supmain">
-        <div class="dt-top">
-          <div class="suphd"><div><h2 style="margin:0">Supplier Directory</h2><p class="sub" id="supSub" style="margin:2px 0 0">Loading…</p></div>
-            <div class="row" style="gap:8px"><button type="button" class="btn" id="supPrint">Print / PDF this list</button><button type="button" class="btn primary hidden" id="supAdd">+ Add supplier</button></div></div>
-          <div class="suptools"><div class="supq"><input id="supQ" type="search" placeholder="Search company, contact, product, ID or email" autocomplete="off" aria-label="Search suppliers"></div>
-            <div class="seg" id="supSt" role="group" aria-label="Validation status"></div></div>
-          <div class="chipset supcats" id="supCats" style="margin:10px 0 0"></div>
-        </div>
-        <div class="dt-body suptb"><table class="tx supt"><thead id="supHead"></thead><tbody id="supRows"></tbody></table><div class="dt-empty hidden" id="supNone">No supplier matches. Try fewer words or another filter.</div></div>
-      </section>
-      <aside class="card queue supside" id="supSide"><div class="dt-empty">Pick a supplier to see the details.</div></aside>
-    </div>
+    <section class="d9work">
+      <div class="d9head"><h1>Supplier Directory</h1><p id="supSub">Loading…</p>
+        <div class="d9acts"><button type="button" class="btn primary hidden" id="supAdd">+ Add supplier</button><button type="button" class="btn" id="supPrint">Print / PDF this list</button></div></div>
+      <div class="d9tools"><input id="supQ" type="search" placeholder="Search company, contact, product, ID or email" autocomplete="off" aria-label="Search suppliers"><select id="d9Cat" aria-label="Category"><option value="">All categories</option></select><div class="seg" id="supSt" role="group" aria-label="Validation status"></div></div>
+      <div id="supCats" hidden></div>
+      <div class="d9att" id="d9SupAtt"></div>
+      <div class="d9list"><table><thead id="supHead"></thead><tbody id="supRows"></tbody></table><div class="d9empty hidden" id="supNone">No supplier matches. Try fewer words or another filter.</div></div>
+      <div class="d9total" id="d9SupTot"></div>
+    </section>
+    <aside class="supside" id="supSide"></aside>
    </div>
    <div id="repView" class="view hidden">
     <div class="wk">
@@ -9846,7 +9843,7 @@ function drawSupForm() {
     '<div class="two"><div>' + f('mob', 'Mobile') + '</div><div>' + f('tel', 'Telephone') + '</div></div>' + f('email', 'Email', 'email') +
     '<div class="two"><div><label for="sf_cat">Category</label><input id="sf_cat" data-k="cat" list="supCatList" value="' + esc(e.cat || '') + '" placeholder="Pick or type"><datalist id="supCatList">' + catList + '</datalist></div>' +
     '<div><label for="sf_status">Validation status</label><select id="sf_status" data-k="status">' + SUP.statuses.map(function (o) { return '<option' + (o === (e.status || 'For validation') ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select></div></div>' +
-    f('prod', 'Products / services', 'area') + f('rem', 'Remarks', 'area') + f('dir', 'Document folder (Google Drive link)', 'url', 'https://drive.google.com/…') +
+    f('dir', 'Document folder (Google Drive link)', 'url', 'https://drive.google.com/…') + f('prod', 'Products / services', 'area') + f('rem', 'Remarks', 'area') +
     '<div class="sbtn"><button type="button" class="btn" id="supCancel">Cancel</button><button type="submit" class="btn primary" id="supSave">' + (add ? 'Add supplier' : 'Save changes') + '</button></div></form></div>';
   $('supForm').addEventListener('input', function (ev) { var k = ev.target.dataset.k; if (k) { SUP.edit[k] = ev.target.value; SUP.dirty = true; } });
   $('supForm').addEventListener('change', function (ev) { var k = ev.target.dataset.k; if (k) { SUP.edit[k] = ev.target.value; SUP.dirty = true; } });
@@ -19077,11 +19074,12 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
     var h = SUP.hist[x.id];
     if (!h) call('supplierHistory', S.token, id).then(function (y) { SUP.hist[id] = y; draw(); }).catch(function () {});
     var line = function (a, what) { return [what, 'PR ' + a.pr + ([a.office, a.endUser].filter(Boolean).length ? ' · ' + [a.office, a.endUser].filter(Boolean).join(' · ') : '') + (a.amount ? ' · ₱' + peso(Number(a.amount)) : '') + ' · ' + shortD(a.at)]; };
+    var used = h ? h.award.map(function (a) { return line(a, 'Award'); }).concat(h.rfq.map(function (a) { return line(a, 'RFQ furnished'); })) : [['', 'Loading…']];
     return LK.panel(x.name, supRow(x), [
       ['Company', [['Name', x.name, 1], ['ID', x.id], ['Category', x.cat], ['Status', x.status], ['Products / services', x.prod]]],
-      ['Contact', [['Person', [x.rep, x.des].filter(Boolean).join(', ')], ['Mobile', x.mob], ['Telephone', x.tel], ['Email', x.email ? '<a href="mailto:' + esc(x.email) + '">' + esc(x.email) + '</a>' : '', 0, 1], ['Address', x.addr]]],
-      ['History', h ? h.award.map(function (a) { return line(a, 'Award'); }).concat(h.rfq.map(function (a) { return line(a, 'RFQ'); })) : [['In KAIROS', 'Loading…']]],
-      ['Notes', [['Remarks', x.rem], ['Documents', x.dir ? '<a href="' + esc(x.dir) + '" target="_blank" rel="noopener">Open the Drive folder</a>' : '', 0, 1]]]
+      ['Contact', [['Person', x.rep], ['Designation', x.des], ['Mobile', x.mob], ['Telephone', x.tel], ['Email', x.email ? '<a href="mailto:' + esc(x.email) + '">' + esc(x.email) + '</a>' : '', 0, 1], ['Address', x.addr]]],
+      ['Documents and remarks', [['Documents', x.dir ? '<a href="' + esc(x.dir) + '" target="_blank" rel="noopener">Open the Drive folder</a>' : 'No folder link yet', 0, 1], ['Remarks', x.rem]]],
+      ['In KAIROS · ' + x.nRfq + ' RFQ · ' + x.nAward + ' AWARD', used.length ? used : [['', 'Not yet in any KAIROS PR.']]]
     ]);
   }
   function content(L, el, id) {
@@ -19132,7 +19130,7 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
   var tryShut = function () { if (!SUP.dirty) return shut(); lkAsk('Leave without saving the supplier?', 'Your changes to this supplier are not saved yet.').then(function (y) { if (y) shut(); }); };
   drawSupSide = function () { if (SUP.edit) { drawSupForm(); return; } side.classList.remove('lk-edit'); side.innerHTML = ''; veil.hidden = true; if (LK.sel && LK.sel.L.kind === 'sup') { LK.html = ''; draw(); } };
   drawSupForm = (function (orig) { return function () { orig.apply(this, arguments); side.classList.add('lk-edit'); veil.hidden = false;
-    var f = $('supForm'), full = { name: 1, addr: 1, email: 1, prod: 1, rem: 1, dir: 1 };
+    var f = $('supForm'), full = { name: 1, addr: 1, prod: 1, rem: 1 };
     [].forEach.call(f.querySelectorAll('[data-k]'), function (c) { var l = f.querySelector('label[for="' + c.id + '"]'), w = document.createElement('div'); w.className = 'lkc' + (full[c.dataset.k] ? ' full' : ''); if (l) w.appendChild(l); var dl = c.dataset.k === 'cat' ? $('supCatList') : null; w.appendChild(c); if (dl) w.appendChild(dl); f.insertBefore(w, f.querySelector('.sbtn')); });
     [].forEach.call(f.querySelectorAll('.two'), function (x) { x.remove(); });
     $('supCancel').onclick = tryShut; }; })(drawSupForm);
@@ -19753,12 +19751,6 @@ body:has(.kov) #k59cards{display:none}
 [data-k156w]{margin-right:8px}
 @media(max-width:480px){.kwin.v48act .k62g .v5seg{flex-wrap:wrap}}
 </style><!--/v156tv-->
-<style id="textsize">
-.ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
-#lkBot .lkn:not(:empty){font-size:10px}
-.mw dt{font-size:11px}.mw-next small{font-size:10px}
-#appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
-</style><!--/textsize-->
 <script>
 /* KAIROS v155 papers: one page where one page is enough, nothing cut off, and Word copies that keep the form's layout */
 function v155Fit(root) {                       /* root: the preview or the print area */
@@ -20089,5 +20081,280 @@ function dash157() { var b = $('dbBody'), me = String(S.user.name || '').toLower
 document.addEventListener('click', function (e) { var t = e.target.closest && e.target.closest('[data-pr157]'); if (!t) return; var a = t.dataset.pr157.split('|'); kwOpen({ r: { PR_No: a[0] }, go: a[1] }); });
 document.addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches && e.target.matches('[data-pr157]')) e.target.click(); });
 </script><!--/v157-->
+<style id="v159css">
+/* v159 · Supplier Directory and Master data as ledger pages (approved mockup suppliers-masterdata-v158) */
+body.v25.d9full #appView .appmain{overflow:hidden}
+body.v25.d9full #appView main{flex:1 1 0!important;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:8px 12px!important}
+body.v25.d9full #appView #supView:not(.hidden),body.v25.d9full #appView #mdView:not(.hidden){flex:1 1 0;min-height:0;display:flex;flex-direction:row;align-items:stretch;gap:8px;margin:0;width:100%}
+body.d9full #appView .nw-footer{display:none}
+.d9work{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;gap:8px}
+.d9head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;flex:none}
+#appView .d9head h1{margin:0;font-size:15px;color:var(--ink)}#appView .d9head p{margin:0;font-size:11px;color:var(--muted)}
+.d9acts{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+#appView .d9work .btn,#appView .d9sheets button{min-height:26px;padding:3px 10px;border-radius:6px;font-size:11px;white-space:nowrap}
+#appView .d9work .btn:disabled,#appView #lkDock .btn:disabled{opacity:.45;cursor:default}
+.d9tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:none}
+#appView .d9tools input[type=search]{flex:1 1 220px;width:auto;min-width:0;height:26px;padding:2px 8px;font-size:11px;border:1px solid var(--field);border-radius:6px;background:var(--card);color:var(--ink)}
+#appView .d9tools select,#appView .d9pick{height:26px;padding:2px 6px;font-size:11px;max-width:230px;border:1px solid var(--field);border-radius:6px;background:var(--card);color:var(--ink)}
+.d9tools label{display:flex;gap:5px;align-items:center;font-size:11px;color:var(--muted);white-space:nowrap;margin:0}
+#appView .d9tools .seg{display:flex;border:1px solid var(--btn-line);border-radius:6px}
+#appView .d9tools .seg button{min-height:24px;padding:2px 10px;font-size:11px;background:var(--card);color:var(--ink);border-color:var(--btn-line);cursor:pointer}
+#appView .d9tools .seg button[aria-pressed=true]{background:var(--accent-soft);color:var(--accent-dark);font-weight:700}
+.d9att{display:flex;flex-wrap:wrap;gap:6px;align-items:center;flex:none;padding:4px 8px;border-radius:6px;background:var(--warn-soft);color:var(--warn);font-size:11px}
+.d9att:empty{display:none}.d9att b{margin-right:4px}
+#appView .d9att button{min-height:22px;padding:1px 8px;border:1px solid currentColor;border-radius:6px;background:none;color:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+#appView .d9att button[aria-pressed=true]{background:var(--card);font-weight:700}
+.d9list{flex:1;overflow:auto;min-height:90px;background:var(--card);box-shadow:var(--shadow);border-radius:8px}
+.d9list table{width:100%;border-collapse:collapse}
+#appView .d9list th,#appView .d9list td{padding:4px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;font-size:11px;vertical-align:middle;color:var(--ink)}
+#appView .d9list th{position:sticky;top:0;z-index:2;background:var(--bg);font-size:10px;color:var(--muted);font-weight:400}
+#appView .d9list th[data-k]{cursor:pointer}#appView .d9list th.on{color:var(--ink);font-weight:700}#appView .d9list th.on::after{content:' ▲';font-size:8px}#appView .d9list th.on.dn::after{content:' ▼'}
+#appView .d9list tr.d9r,#appView .d9list tbody#supRows tr{cursor:pointer}
+#appView .d9list tr:hover td{background:var(--hover)}
+#appView .d9list tr.on td{background:var(--pick)}#appView .d9list tr.on td:first-child{box-shadow:inset 3px 0 var(--mark)}
+#appView .d9list tr.grp td{background:var(--bg);font-weight:700;color:var(--muted)}#appView .d9list tr.grp.on td{background:var(--pick)}
+#appView .d9list tr.off td{opacity:.5}
+#appView .d9list td .muted,#appView .d9list td small{display:none}
+.d9w{color:var(--warn)}.d9b{color:var(--bad)}
+#mdView .amb{color:var(--warn)}#mdView .red{color:var(--bad)}#mdView .ok{color:inherit}#mdView .mdt{font-size:10px;border:1px solid var(--btn-line);border-radius:8px;padding:0 6px;color:var(--muted)}#mdView .mdsub{padding-left:14px;color:var(--muted)}
+.d9empty{padding:28px;text-align:center;color:var(--muted);font-size:11px}
+.d9total{display:flex;justify-content:space-between;gap:8px;flex:none;padding:4px 10px;border-radius:6px;background:var(--bg);font-weight:700;font-size:11px}
+.d9total span:last-child{font-weight:400;color:var(--muted)}
+#mdDock{flex:none;max-height:38%;overflow:auto;background:var(--card);box-shadow:var(--shadow);border-radius:8px}#mdDock[hidden]{display:none}
+#mdDock h3{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0;padding:6px 10px;font-size:12px!important;background:var(--card)}
+#appView #mdDock .btn,#appView #lkDock .btn{min-height:26px;padding:3px 10px;font-size:11px}
+#appView #mdDock .lkx{margin-left:auto}
+body.d9full #lkDock{max-height:38%;margin:0 12px 8px}
+.d9sheets{width:196px;flex:none;overflow:auto;background:var(--card);box-shadow:var(--shadow);border-radius:8px;padding:6px}
+#appView .d9sheets h2{margin:10px 8px 2px;color:var(--muted);font-size:10px;font-weight:400}#appView .d9sheets h2:first-child{margin-top:2px}
+#appView .d9sheets button{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;border:0;background:none;color:var(--ink);text-align:left;white-space:normal;margin-bottom:1px;cursor:pointer}
+#appView .d9sheets button[aria-current]{background:var(--accent-soft);box-shadow:inset 3px 0 var(--mark);color:var(--accent-dark);font-weight:700}
+.d9n{font-style:normal;font-size:10px;padding:0 6px;border-radius:9px;background:var(--warn-soft);color:var(--warn);font-weight:700}
+#appView .d9pick{display:none}
+.d9ltr{flex:1;min-height:0;overflow:auto;background:var(--card);box-shadow:var(--shadow);border-radius:8px;padding:10px 12px}
+.d9ltr .k62g{max-width:640px}
+@media(max-width:800px){
+ body.v25.d9full #appView main{padding:6px 8px!important}
+ .d9sheets{display:none}#appView .d9pick{display:block;flex:none;width:100%;max-width:none}
+ .d9head p{display:none}#appView .d9head h1{flex-basis:100%}.d9acts{margin-left:0}
+ #appView .d9work .btn{min-height:36px;font-size:12px}
+ #appView .d9tools input[type=search]{flex-basis:100%;height:36px}
+ #appView .d9tools>select,#appView .d9tools>.seg{flex:1 1 auto;height:36px;max-width:none}#appView .d9tools .seg button{flex:1;min-height:34px;font-size:12px}
+ .d9att{flex-wrap:nowrap;overflow-x:auto}.d9att b,.d9att span{white-space:nowrap;flex:none}#appView .d9att button{min-height:28px;flex:none}
+ .d9list{background:none;box-shadow:none}
+ .d9list table,.d9list thead,.d9list tbody,.d9list tr,#appView .d9list td{display:block}
+ .d9list thead,.d9list tr.h{display:none}
+ #appView .d9list tr.d9r,#appView .d9list tbody#supRows tr{display:flex;flex-direction:column}
+ #appView .d9list tr{background:var(--card);box-shadow:var(--shadow);border-radius:8px;margin:0 1px 6px;padding:6px 4px}
+ #appView .d9list tr.grp{background:var(--bg)}#appView .d9list tr.grp td{background:none;display:block}
+ #appView .d9list tr td{border:0;background:none;white-space:normal;max-width:none;padding:1px 8px;display:flex;justify-content:space-between;gap:10px;text-align:right;overflow-wrap:anywhere;box-shadow:none}
+ #appView .d9list tr.on,#appView .d9list tr.lksel{background:var(--pick);box-shadow:inset 3px 0 var(--mark)}
+ #appView .d9list tr td::before{content:attr(data-l);color:var(--muted);flex:none;text-align:left}
+ #appView .d9list tr td:empty{display:none}#appView .d9list tr td.t{order:-1;display:block;font-weight:700!important;text-align:left}#appView .d9list tr td.t::before,#appView .d9list tr.grp td::before{content:none}
+ #appView .d9list tr.grp td{text-align:left;display:block}
+ body.d9full #lkDock,#mdDock{position:fixed;left:0;right:0;bottom:51px;z-index:55;max-height:62vh;margin:0;border-radius:12px 12px 0 0;box-shadow:var(--shadow-up);background:var(--card)}
+ #appView #mdDock .btn,#appView #lkDock .btn,#appView #mdDock .lkx{min-height:36px}
+ #mdDock .lkgs section{flex-basis:100%}
+ .d9ltr .k62g{display:block}.d9ltr .k62g>label{display:block;text-align:left;margin-top:6px}
+}
+</style>
+<script>
+/* v159 · Supplier Directory and Master data, per the approved mockup suppliers-masterdata-v158.
+   Screens only: the same data, saving rules, permissions and small windows as before. */
+(function () {
+  /* ---------- Supplier Directory ---------- */
+  var NEED = [['email', 'no email', function (x) { return !x.email; }], ['num', 'no number', function (x) { return !x.mob && !x.tel; }], ['cat', 'no category', function (x) { return !String(x.cat || '').trim(); }]];
+  var needOf = function (id) { return NEED.filter(function (n) { return n[0] === id; })[0]; };
+  supRows = (function (orig) { return function () { var r = orig.apply(this, arguments), n = needOf(SUP.need); return n ? r.filter(n[2]) : r; }; })(supRows);
+  supFilterText = (function (orig) { return function () { var t = orig.apply(this, arguments), n = needOf(SUP.need); return n ? (t === 'All suppliers' ? '' : t + ' · ') + 'with ' + n[1] : t; }; })(supFilterText);
+  var COLS = [['id', 'ID'], ['name', 'Company'], ['cat', 'Category'], ['rep', 'Contact person'], ['mob', 'Mobile / Telephone'], ['status', 'Status'], ['use', 'In KAIROS']];
+  drawSup = function () {
+    if (!SUP.list) return;
+    var all = SUP.list;
+    $('supSub').textContent = 'Everyone can search, filter and print. Only the admin edits here.';
+    $('supSt').innerHTML = [['', 'All'], ['Confirmed', 'Confirmed'], ['For validation', 'For validation']].map(function (o) {
+      return '<button type="button" data-s="' + esc(o[0]) + '" aria-pressed="' + (SUP.st === o[0]) + '">' + o[1] + '</button>'; }).join('');
+    var cats = supCats().slice().sort(function (a, b) { return !a.key ? 1 : !b.key ? -1 : a.label.localeCompare(b.label); });
+    var opts = '<option value="">All categories</option>' + cats.map(function (c) { var v = c.key || '_none'; return '<option value="' + esc(v) + '"' + (SUP.cat === v ? ' selected' : '') + '>' + esc(c.key ? c.label : 'None yet') + ' (' + c.n + ')</option>'; }).join('');
+    var sel = $('d9Cat'); if (sel._h !== opts) { sel._h = opts; sel.innerHTML = opts; } sel.value = SUP.cat;
+    var att = NEED.map(function (n) { var k = all.filter(n[2]).length; if (!k && SUP.need !== n[0]) return ''; var on = SUP.need === n[0];
+      return '<button type="button" data-need="' + n[0] + '" aria-pressed="' + on + '">' + k + ' supplier' + (k === 1 ? ' has ' : 's have ') + n[1] + ' · ' + (on ? 'Show all' : 'Show') + '</button>'; }).join('');
+    $('d9SupAtt').innerHTML = att ? '<b>Needs attention</b>' + att : '';
+    $('supHead').innerHTML = '<tr>' + COLS.map(function (h) { return '<th data-k="' + h[0] + '" class="' + (SUP.sort === h[0] ? 'on' + (SUP.dn ? ' dn' : '') : '') + '">' + h[1] + '</th>'; }).join('') + '</tr>';
+    var rows = supRows(), td = function (i, v, c) { return '<td data-l="' + COLS[i][1] + '"' + (c ? ' class="' + c + '"' : '') + '>' + v + '</td>'; };
+    SUP.shown = rows;
+    $('supRows').innerHTML = rows.map(function (x) {
+      return '<tr data-id="' + esc(x.id) + '">' + td(0, esc(x.id)) + td(1, esc(x.name), 't') + td(2, esc(x.cat)) + td(3, esc(x.rep)) + td(4, esc(x.mob || x.tel || '—')) +
+        td(5, x.status === 'Confirmed' ? 'Confirmed' : '<span class="d9w">' + esc(x.status) + '</span>') + td(6, x.nRfq || x.nAward ? x.nRfq + ' RFQ · ' + x.nAward + ' award' : '—') + '</tr>';
+    }).join('');
+    $('supNone').classList.toggle('hidden', rows.length > 0);
+    $('d9SupTot').innerHTML = '<span>' + rows.length + ' of ' + all.length + ' suppliers</span><span>' + rows.filter(function (x) { return x.status === 'Confirmed'; }).length + ' confirmed</span>';
+  };
+  var unpick = function () { if (LK.sel && LK.sel.L.kind === 'sup') LK.close(); };
+  $('d9Cat').addEventListener('change', function () { SUP.cat = this.value; unpick(); drawSup(); });
+  $('d9SupAtt').addEventListener('click', function (e) { var b = e.target.closest('[data-need]'); if (!b) return; SUP.need = SUP.need === b.dataset.need ? '' : b.dataset.need; unpick(); drawSup(); });
+
+  /* ---------- Master data: a page with the sheets grouped on the left (was a popup) ---------- */
+  var GROUPS = [['People and offices', ['ppl', 'org', 'sig']], ['Procurement setup', ['exp', 'mode', 'chk', 'find']], ['Lists and letters', ['misc', 'ltr']]];
+  var nameOf = function (k) { return k === 'ltr' ? 'Letter templates' : (MD_TABS.filter(function (x) { return x[0] === k; })[0] || [])[1]; };
+  var D9 = { need: '', ltr: null, ltrDirty: false, timer: 0 };
+  var view = document.createElement('div'); view.id = 'mdView'; view.className = 'view hidden'; $('supView').parentNode.appendChild(view);
+  function needs() {
+    var d = MD.d, t = MD.tab, out = [];
+    var add = function (id, list, one, many, fn) { var k = list.filter(fn).length; if (k || D9.need === id) out.push({ id: id, fn: fn, text: k + ' ' + (k === 1 ? one : many) }); };
+    if (t === 'ppl') { var on = d.users.filter(function (u) { return u.active; });
+      add('email', on, 'processor has no email', 'processors have no email', function (u) { return u.active && !u.email && u.roles.indexOf('Processor') >= 0; });
+      add('pin', on, 'user has no PIN yet', 'users have no PIN yet', function (u) { return u.active && !u.pinSet; }); }
+    if (t === 'org') add('head', mdM('End-user'), 'end-user has no head name', 'end-users have no head name', function (r) { return r.cat === 'End-user' && r.active && !(r.c && r.c.head); });
+    if (t === 'sig') add('name', d.sig, 'signatory has a blank name', 'signatories have a blank name', function (s) { return s.active && !s.name; });
+    if (t === 'misc' && mdWarn('misc')) out.push({ id: 'hol', text: 'No holidays added for ' + (+d.today.slice(0, 4) + 1) + ' yet' });
+    return out;
+  }
+  /* the rows of the sheet, narrowed by a "Needs attention" button */
+  function rowsNow() {
+    var R = mdRows(), n = needs().filter(function (x) { return x.id === D9.need && x.fn; })[0];
+    if (!n) return R;
+    var keep = R.rows.filter(function (r) { return !r.grp && n.fn(r.rec); }), out = [];
+    R.rows.forEach(function (r) { if (r.grp) { if (keep.some(function (k) { return MD.tab === 'org' && k.rec.parent === r.rec.name; })) out.push(r); } else if (keep.indexOf(r) >= 0) out.push(r); });
+    R.rows = out; return R;
+  }
+  var keyOf = function (r) { return r ? r.kind + '|' + JSON.stringify(r.key) : ''; };
+  function adds() {
+    if (MD.tab === 'misc') { var l = MD.f.list || 'holiday'; return [[l, 'Add ' + { holiday: 'holiday', fund: 'fund source', term: 'contract term' }[l]]]; }
+    var a = MD_ADD[MD.tab] || [];
+    return MD.tab === 'mode' ? [a[1], a[0]] : a;   // the main one last, as in the mockup
+  }
+  /* the details under the list: the same fields the edit window has */
+  function groups(r) {
+    var x = r.rec, k = r.kind, c = x.c || {}, off = r.on ? '' : 'Switched off';
+    var g = {
+      user: [['Details', [['Name', x.name, 1], ['Roles', (x.roles || []).join(', ')], ['ID', x.id], ['Status', off]]], ['Contact', [['Email', x.email], ['Mobile', x.mobile], ['PIN', x.pinSet ? 'set' : 'no PIN yet'], ['PRs', String(x.used || 0)]]]],
+      enduser: [['Details', [['End-user', x.name, 1], ['Office', x.parent], ['Full name', x.desc], ['Status', off]]], ['Letter details', [['Head', c.head], ["Head's title", c.headTitle], ['Address', c.addr]]], ['Contact', [['Representative', c.rep], ['Contact no. / email', c.contact], ['PRs', String(x.used || 0)]]]],
+      office: [['Details', [['Office', x.name, 1], ['Description', x.desc], ['Status', off]]]],
+      class: [['Details', [['Class', x.name, 1], ['Description', x.desc], ['Status', off]]]],
+      expense: [['Details', [['Expense', x.name, 1], ['Class', x.parent], ['Account code', x.desc], ['PRs', String(x.used || 0)], ['Status', off]]]],
+      mode: [['Details', [['Code', x.name, 1], ['Full name', x.desc], ['Route', { PettyCash: 'Petty cash' }[x.route] || x.route || 'Unit'], ['Status', off]]]],
+      submode: [['Details', [['Sub-mode', x.name, 1], ['Mode', x.parent], ['Meaning', x.desc], ['Status', off]]]],
+      check: [['Details', [['Document', x.doc, 1], ['Detail', x.detail], ['Copies', x.pres], ['Type', x.type], ['Status', off]]]],
+      find: [['Details', [['Document', x.doc], ['Finding', x.issue, 1], ['Used', x.used ? x.used + '×' : ''], ['Status', off]]]],
+      sig: [['Details', [['Document', x.report], ['Signs as', x.label], ['Name', x.name, 1], ['Title', x.title], ['Status', off]]]],
+      holiday: [['Details', [['Date', r.kind === 'holiday' ? fmtDate(x.name) : '', 1], ['Holiday', x.detail], ['Status', off]]]]
+    };
+    return g[k] || [['Details', [['Name', x.name, 1], ['Details', x.detail], ['Status', off]]]];
+  }
+  var title = function (r) { var x = r.rec; return r.kind === 'check' ? x.doc : r.kind === 'find' ? x.issue : r.kind === 'sig' ? x.report + ' · ' + x.label : r.kind === 'holiday' ? fmtDate(x.name) : x.name; };
+  var q = function (s) { return view.querySelector(s); };
+  function shell() {
+    var t = MD.tab, ltr = t === 'ltr';
+    var count = function (k) { return k === 'ltr' ? 0 : mdWarn(k); };
+    var html = '<nav class="d9sheets" aria-label="Master data sheets">' + GROUPS.map(function (g) { return '<h2>' + g[0] + '</h2>' + g[1].map(function (k) { var n = count(k);
+      return '<button type="button" data-mdt="' + k + '"' + (k === t ? ' aria-current="page"' : '') + '><span>' + esc(nameOf(k)) + '</span>' + (n ? '<i class="d9n">' + n + '</i>' : '') + '</button>'; }).join(''); }).join('') + '</nav>' +
+      '<div class="d9work"><select class="d9pick" data-mdsheet aria-label="Master data sheet">' + GROUPS.map(function (g) { return '<optgroup label="' + g[0] + '">' + g[1].map(function (k) { var n = count(k);
+        return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + esc(nameOf(k)) + (n ? ' (' + n + ' ⚠)' : '') + '</option>'; }).join('') + '</optgroup>'; }).join('') + '</select>';
+    if (ltr) html += '<div class="d9head"><h1>Letter templates · Endorsement to the Legal Office</h1><div class="d9acts"><button type="button" class="btn primary" data-mdltr' + (D9.ltr ? '' : ' disabled') + '>Save</button></div></div><div class="d9ltr k62w"></div></div>';
+    else html += '<div class="d9head"><h1>' + esc(nameOf(t)) + '</h1><p>Master data · Admin only. ' + esc(MD_HINT[t]) + '</p><div class="d9acts"></div></div><div class="d9tools"></div><div class="d9att"></div><div class="d9list"></div><div class="d9total"></div><div id="mdDock" hidden></div></div>';
+    view.innerHTML = html; view.dataset.tab = t;
+    if (ltr) drawLtr();
+  }
+  mdDraw = function (keepFocus) {
+    if (S.view !== 'md') return;
+    var d = MD.d;
+    if (MD.tab === 'ltr') { if (view.dataset.tab !== 'ltr') shell(); else if (d) { var at = q('.d9ltr').scrollTop; shell(); q('.d9ltr').scrollTop = at; } return; }
+    if (!d) { view.innerHTML = '<div class="d9work"><div class="d9empty">Loading…</div></div>'; view.dataset.tab = ''; return; }
+    var keep = keepFocus && view.dataset.tab === MD.tab;
+    var scroll = view.dataset.tab === MD.tab && q('.d9list') ? q('.d9list').scrollTop : 0;
+    var R = rowsNow(); MD.rows = R.rows;
+    if (MD.sel >= 0 && MD.selKey && keyOf(R.rows[MD.sel]) !== MD.selKey) MD.sel = R.rows.map(keyOf).indexOf(MD.selKey);
+    if (MD.sel >= R.rows.length) MD.sel = -1;
+    var sel = MD.sel >= 0 ? R.rows[MD.sel] : null; MD.selKey = keyOf(sel);
+    if (!keep) shell();
+    var a = adds();
+    q('.d9acts').innerHTML = a.map(function (x, i) { return '<button type="button" class="btn' + (i === a.length - 1 ? ' primary' : '') + '" data-mdadd="' + x[0] + '">+ ' + esc(x[1]) + '</button>'; }).join('') +
+      '<button type="button" class="btn" data-mda="edit"' + (sel ? '' : ' disabled') + '>Edit</button><button type="button" class="btn" data-mda="tog"' + (sel ? '' : ' disabled') + '>' + (sel && !sel.on ? 'Switch on' : 'Switch off') + '</button>';
+    if (!keep) q('.d9tools').innerHTML = mdTools(R);
+    else [].forEach.call(view.querySelectorAll('[data-mda=up],[data-mda=down]'), function (b) { b.disabled = !sel; });
+    var nd = needs();
+    q('.d9att').innerHTML = nd.length ? '<b>Needs attention</b>' + nd.map(function (n) { return n.fn ? '<button type="button" data-mdneed="' + n.id + '" aria-pressed="' + (D9.need === n.id) + '">' + n.text + ' · ' + (D9.need === n.id ? 'Show all' : 'Show') + '</button>' : '<span>' + n.text + '</span>'; }).join('') : '';
+    var titleCol = MD.tab === 'chk' || MD.tab === 'find' ? 1 : 0;
+    q('.d9list').innerHTML = R.rows.length ? '<table><tr class="h">' + R.head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' + R.rows.map(function (r, i) {
+      var cls = (i === MD.sel ? ' on' : '') + (r.on ? '' : ' off');
+      return r.grp ? '<tr class="d9r grp' + cls + '" data-i="' + i + '"><td colspan="' + R.head.length + '">' + r.cells[0] + '</td></tr>'
+        : '<tr class="d9r' + cls + '" data-i="' + i + '">' + r.cells.map(function (c, j) { return '<td data-l="' + esc(R.head[j]) + '"' + (j === titleCol ? ' class="t"' : '') + '>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>'
+      : '<div class="d9empty">' + (MD.q ? 'Nothing matches. Try fewer words.' : 'Nothing here yet. Use + Add.') + '</div>';
+    q('.d9list').scrollTop = scroll;
+    var n = R.rows.filter(function (r) { return !r.grp; }).length;
+    q('.d9total').innerHTML = '<span>' + n + ' shown</span><span></span>';
+    var dock = q('#mdDock');
+    if (!sel) { dock.hidden = true; dock.innerHTML = ''; }
+    else { dock.innerHTML = LK.panel(title(sel), '<span class="lkacts"><button type="button" class="btn" data-mda="edit">Edit</button><button type="button" class="btn" data-mda="tog">' + (sel.on ? 'Switch off' : 'Switch on') + '</button></span>', groups(sel)); dock.hidden = false; }
+    if (keepFocus && !keep) { var s = $('mdQ'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
+  };
+  /* Letter templates as a sheet: the same fields and the same saving as its window had */
+  function drawLtr() {
+    var box = q('.d9ltr'), t = D9.ltr;
+    if (!t) { box.innerHTML = '<div class="d9empty">Loading…</div>'; call('getLetterTpl', S.token, 'legal').then(function (x) { D9.ltr = x || {}; if (S.view === 'md' && MD.tab === 'ltr') shell(); }).catch(function (e) { var b = q('.d9ltr'); if (b) b.innerHTML = '<div class="d9empty d9b">' + esc(e.message) + '</div>'; }); return; }
+    var inp = function (id, v, ph) { return '<input id="' + id + '" value="' + esc(v) + '" style="width:100%"' + (ph ? ' placeholder="' + ph + '"' : '') + '>'; };
+    box.innerHTML = '<div class="k62g">' + k62Row('FOR · name', inp('k67fn', t.forName || '', '[NAME]')) + k62Row('FOR · position', inp('k67ft', t.forTitle || 'Head, Legal Office, PRO NCR')) +
+      k62Row('THRU · name', inp('k67tn', t.thruName || '', 'optional')) + k62Row('THRU · position', inp('k67tt', t.thruTitle || '', 'optional')) +
+      k62Row('SUBJECT', inp('k67su', t.subject || 'Review of Procurement Documents and Draft Contract – {PROJECT}')) +
+      k62Row('Letter body', '<textarea id="k67bo" style="width:100%;height:190px">' + esc(t.body || 'Respectfully endorsed for review are the procurement documents and the draft contract for the {PROJECT} (PR No. {PR_NO}) with {VENUE} in the amount of {AMOUNT_WORDS} ({AMOUNT}).\n\nFor your review and issuance of the legal clearance. Thank you.') + '</textarea><div class="k62cap">A blank line starts a new paragraph. Fills in by itself: ' + K67_PH.join(' ') + '</div>') +
+      k62Row('Attachments', '<textarea id="k67at" style="width:100%;height:60px">' + esc(t.att || 'Procurement documents\nDraft contract') + '</textarea><div class="k62cap">One per line</div>') +
+      '</div><div class="k62cap">Used by Print ▾ in the Legal review milestone (Lease of Venue)</div>';
+  }
+  var ltrVals = function () { return { forName: $('k67fn').value, forTitle: $('k67ft').value, thruName: $('k67tn').value, thruTitle: $('k67tt').value, subject: $('k67su').value, body: $('k67bo').value, att: $('k67at').value }; };
+  var askLtr = function () { return ask({ tone: 'a', icon: 'warn', title: 'Leave without saving?', sub: 'Your changes to the letter template are not saved yet.', ok: 'Leave without saving', cancel: 'Go back' }).then(function (y) { if (y) { D9.ltrDirty = false; D9.ltr = null; } return !!y; }); };
+  function toSheet(k) {
+    if (k === MD.tab) return;
+    var go = function () { MD.tab = k; MD.sel = -1; MD.selKey = ''; MD.q = ''; D9.need = ''; view.dataset.tab = ''; mdDraw(); };
+    if (D9.ltrDirty) { var pick = q('.d9pick'); if (pick) pick.value = MD.tab; askLtr().then(function (y) { if (y) go(); }); return; }
+    go();
+  }
+  var selectRow = function (i) { MD.sel = i; MD.selKey = keyOf(MD.rows[i]); mdDraw(true); };
+  view.addEventListener('click', function (e) {
+    var t = e.target.closest('[data-mdt]'); if (t) { toSheet(t.dataset.mdt); return; }
+    if (e.target.closest('[data-mdltr]')) { var b = e.target.closest('[data-mdltr]'); if (!$('k67fn')) return; busy(b, true, 'Saving…');
+      call('setLetterTpl', S.token, 'legal', ltrVals()).then(function (x) { busy(b, false); D9.ltr = x; D9.ltrDirty = false; S.tplLegal = x; notify('s', 'Template saved', 'The Legal endorsement now prints from it.'); }).catch(function (er) { busy(b, false); notify('e', "Couldn't save", er.message); }); return; }
+    var need = e.target.closest('[data-mdneed]'); if (need) { D9.need = D9.need === need.dataset.mdneed ? '' : need.dataset.mdneed; MD.sel = -1; MD.selKey = ''; mdDraw(true); return; }
+    if (e.target.closest('.lkx')) { selectRow(-1); return; }
+    var tr = e.target.closest('tr.d9r'); if (tr) { var i = +tr.dataset.i; if (e.detail > 1) return; clearTimeout(D9.timer); if (i === MD.sel) D9.timer = setTimeout(function () { selectRow(-1); }, 300); else selectRow(i); return; }
+    var ad = e.target.closest('[data-mdadd]'); if (ad) { mdForm(ad.dataset.mdadd, null); return; }
+    var a = e.target.closest('[data-mda]'); if (!a || a.disabled) return; var r = MD.rows[MD.sel]; if (!r) return;
+    if (a.dataset.mda === 'edit') mdForm(r.kind, r);
+    else if (a.dataset.mda === 'tog') mdToggle(r);
+    else { var dir = a.dataset.mda === 'up' ? -1 : 1; MD.selKey = keyOf(r);
+      call('moveCheckItem', S.token, r.key, dir).then(mdGot).catch(fail("Couldn't move it")); }
+  });
+  view.addEventListener('dblclick', function (e) { var tr = e.target.closest('tr.d9r'); if (!tr) return; clearTimeout(D9.timer); selectRow(+tr.dataset.i); var r = MD.rows[MD.sel]; if (r) mdForm(r.kind, r); });
+  view.addEventListener('input', function (e) { if (e.target.id === 'mdQ') { MD.q = e.target.value; MD.sel = -1; MD.selKey = ''; mdDraw(true); } else if (e.target.closest('.d9ltr')) D9.ltrDirty = true; });
+  view.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.hasAttribute('data-mdsheet')) toSheet(t.value);
+    else if (t.id === 'mdOff') { MD.off = t.checked; MD.sel = -1; MD.selKey = ''; mdDraw(); }
+    else if (t.dataset.mdf) { MD.f[t.dataset.mdf] = t.value; MD.sel = -1; MD.selKey = ''; mdDraw(); }
+  });
+  mdLoad = function () { mdDraw(); call('getMaster', S.token).then(mdGot).catch(function (e) { if (S.view === 'md') { view.innerHTML = '<div class="d9work"><div class="d9empty d9b">' + esc((e && e.message) || String(e)) + '</div></div>'; view.dataset.tab = ''; } }); };
+  kMaster = function (tab) {
+    if (!mdIsAdmin()) { notify('e', 'Master data is for the Admin'); return; }
+    if (tab) MD.tab = tab;
+    kClose(); setView('md');
+  };
+  setView = (function (orig) { return function (v) {
+    if (S.view === 'md' && D9.ltrDirty && v !== 'md') { askLtr().then(function (y) { if (y) setView(v); }); return; }
+    var r = orig.apply(this, arguments);
+    if (v === 'md' && S.view === 'md') { MD.sel = -1; MD.selKey = ''; MD.q = ''; D9.need = ''; D9.ltr = null; D9.ltrDirty = false; view.dataset.tab = ''; mdLoad(); }
+    return r; }; })(setView);
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments);
+    view.classList.toggle('hidden', S.view !== 'md'); document.body.classList.toggle('d9full', S.view === 'sup' || S.view === 'md');
+    [].forEach.call(document.querySelectorAll('button[data-k63m]'), function (b) { if (S.view === 'md') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    return r; }; })(markTabs);
+  window.addEventListener('beforeunload', function (e) { if (D9.ltrDirty) { e.preventDefault(); e.returnValue = ''; } });
+})();
+</script><!--/v159-->
+<style id="textsize">
+.ktop .kb small,#appView .lktiles .v47chip small{font-size:10px}
+#lkBot .lkn:not(:empty){font-size:10px}
+.mw dt{font-size:11px}.mw-next small{font-size:10px}
+#appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
+</style><!--/textsize-->
 </body>
 </html>
