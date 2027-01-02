@@ -23372,5 +23372,97 @@ body.incfull #appView .nw-footer{display:none}
   liveRefresh = (function (orig) { return function () { return keep(document.querySelector('#appView main') || document.body, orig); }; })(liveRefresh);
 })();
 </script><!--/v172live-->
+<style id="qgcss">
+#qgBtn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;border:1px solid rgba(255,255,255,.35);background:transparent;color:inherit;font:11px Verdana,'DejaVu Sans',sans-serif;cursor:pointer;white-space:nowrap;flex:none}
+#qgBtn[hidden]{display:none}#qgBtn:hover{background:rgba(255,255,255,.12)}
+.qgveil{position:fixed;inset:0;z-index:8900;background:rgba(11,20,40,.5);display:flex;align-items:center;justify-content:center;padding:12px}
+.qgwin,.qgwin *{box-sizing:border-box;font-family:Verdana,'DejaVu Sans',Geneva,sans-serif}
+.qgwin{width:min(580px,100%);max-height:calc(100dvh - 24px);display:flex;flex-direction:column;background:var(--card,#fff);color:var(--ink,#14223a);border:1px solid var(--line,#dbe4f3);border-radius:10px;box-shadow:0 18px 50px rgba(0,0,0,.35);font-size:11px;overflow:hidden}
+.qgwin header{display:flex;gap:10px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line,#dbe4f3)}
+.qgwin header div{flex:1;min-width:0}.qgwin header b{display:block;font-size:13px}.qgwin header small{color:var(--muted,#5a677d);font-size:11px}
+.qgwin select{height:26px;min-height:0;width:auto;margin:0;padding:0 6px;font-size:11px;border:1px solid var(--btn-line,#c9d6ea);border-radius:6px;background:var(--card,#fff);color:inherit}
+.qgwin .qgx{border:0;background:none;font-size:16px;color:inherit;cursor:pointer;padding:0 4px}
+.qgwin nav{display:flex;flex-wrap:wrap;gap:0 18px;padding:0 16px;border-bottom:1px solid var(--line,#dbe4f3)}
+.qgwin nav button{border:0;border-bottom:2px solid transparent;background:none;padding:10px 0;font-size:11px;color:var(--muted,#5a677d);cursor:pointer}
+.qgwin nav button[aria-selected=true]{color:var(--ink,#14223a);font-weight:bold;border-bottom-color:var(--accent,#1d5fd0)}
+.qgwin nav i{display:inline-block;width:18px;height:18px;line-height:16px;text-align:center;border:1px solid var(--accent,#1d5fd0);border-radius:50%;margin-right:6px;font-style:normal}
+.qgwin ol{margin:0;padding:8px 16px 8px 36px;height:240px;overflow:auto;flex:0 1 auto;line-height:1.6}
+.qgwin li{padding:6px 0;border-bottom:1px solid var(--line,#eef1f7)}.qgwin li::marker{color:var(--accent,#1d5fd0);font-weight:bold}
+.qgwin footer{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;align-items:center;padding:10px 16px;border-top:1px solid var(--line,#dbe4f3)}
+.qgwin footer span{margin-right:auto;color:var(--muted,#5a677d)}
+.qgwin footer .btn{height:28px;min-height:0;padding:0 12px;font-size:11px;white-space:nowrap}
+.qg-paper{font-family:Verdana,'DejaVu Sans',sans-serif!important;color:#000!important;background:#fff;font-size:11px;line-height:1.55;padding:18px 22px}
+.qg-paper h1{font-size:15px;margin:0;color:#000!important}.qg-paper p{margin:2px 0 10px;color:#444}.qg-paper h2{font-size:12px;margin:12px 0 4px;color:#000!important;border-bottom:1px solid #999}.qg-paper ol{margin:0;padding-left:20px}.qg-paper li{padding:2px 0;color:#000!important;break-inside:avoid}
+@media (max-width:760px){#qgBtn span{display:none}#qgBtn{padding:0 9px}}
+/* beside the search box, as in the mockup */
+#ktop #qgBtn{margin-left:auto}#ktop #qgBtn:not([hidden])~.lkfind{margin-left:8px!important}
+</style>
+<script>
+/* ============ Quick guide (approved mockup, 2 Jan 2027): a button in the top bar opens the steps of the signed-in person's own roles ============ */
+(function () {
+  var ORDER = ['RP', 'Processor', 'Post-procurement', 'Supervisor', 'Reports', 'Admin'];
+  var G = {
+    'RP': [['Your day', ['Open My Work. "With me to act on" is your turn.', 'Red days mean 3 or more days at the same step. Start there.', 'Slips to print: print them and hand them over.']],
+      ['Receiving a PR', ['PR Registry: press ＋ Receive a PR.', 'Type the PR as written. Check the ABC and particulars.', 'Press Assign PR number. The number cannot be changed.', 'Check the documents and forward to the processor.', 'A returned PR that comes again: use Resubmission.']],
+      ['Moving papers', ['Receive in KAIROS the papers a processor hands you.', 'Release them to the office, with the date.', 'When they return, press Mark back: signed / done, or for correction with the reason.', 'Forward them to the processor.', 'Press a button only when the papers are really in your hands.']]],
+    'Processor': [['Your day', ['Open My Work. "With me to act on" is your turn.', 'Red days mean 3 or more days at the same step. Start there.', 'Click a row, then press the Next action button.', 'A PR the RP released to you: press Receive papers, then assess it.']],
+      ['Steps of a PR', ['Each step has numbered tabs: prepare, send or route, record the result.', 'Save ▾ keeps a draft, or saves and goes to the next tab.', 'Print ▾ makes the paper from what you typed.', 'The step is done only when all required fields are filled.', 'After the PO / JO is conformed, turn over to post-procurement.']],
+      ['Papers and corrections', ['Hand to RP when papers must go to another office.', 'Press Receive when they come back to you.', 'Already sent out on paper: use Already routed on paper and type the real dates.', 'Skip or go back: Do later, Not applicable or Go back. Go back needs a reason.', 'Nobody can skip routing.']]],
+    'Post-procurement': [['Your day', ['Open My Work. Only your post-procurement steps are listed.', 'Post-procurement lists the conformed PO / JO, oldest first.', 'Confirm the turnover once the contract papers are in your hands.']],
+      ['The three steps', ['File copy, COA transmittal and the endorsement may be done in any order.', 'Supplies and equipment are endorsed to PSMU. Services go to the end-user.', 'The PR is Completed when its required steps are done.']],
+      ['COA and receiving copies', ['COA transmittal is due in 5 working days.', 'Routing opens after the letter is signed and saved.', 'Hand it to the RP for release to COA.', 'COA and endorsement need the receiving copy back, with the receiver’s name.']]],
+    'Supervisor': [['Your day', ['My Work shows PRs 3 or more days at the same step.', 'Workload by processor shows who holds how much.', 'Click a row to see where the papers are and since when.']],
+      ['The whole unit', ['All PRs: filter by status or search.', 'Dashboard: load per person, stuck PRs and longest idle.', 'Calendar: meetings, priorities, leave and deadlines.']],
+      ['Measuring', ['Performance: turnaround in working days, and where documents get stuck.', 'Incidents and Risks: ＋ Log entry, then record the action and resolution.', 'Reports and the Incoming / outgoing logbook can be printed.']]],
+    'Reports': [['The reports', ['Open Reports and choose the report card.', 'Executed Contracts is monthly. PMR is per semester. The COA report is quarterly.', 'My reports keeps your own saved set-ups.']],
+      ['Before printing', ['Read the note above the report.', 'Yellow cells in the PMR are steps not done yet.', 'A red note lists PRs with missing information. Have them completed first.', 'Correct a figure in the PR itself, not in the Excel copy.']],
+      ['Print and save', ['Print / PDF prints A4 landscape.', 'Download Excel keeps a copy.', 'Signatories come from Settings and Master data.']]],
+    'Admin': [['Users and PINs', ['Master data › Processors and users: ＋ Add user.', 'Give only the roles the person needs.', 'Set a temporary PIN and give it privately.', 'Switch off a person who leaves. Names stay on their PRs.']],
+      ['Setup', ['Master data: offices, signatories, classes, modes, checklist, holidays, letter templates.', 'Settings: modes and milestones, with an effective date.', 'The number beside Master data counts items that need attention.']],
+      ['Backup and safety', ['Data and backup: check that Last backup shows a recent date.', 'Download Excel copy for your own file.', 'Never press Delete all records or the import tool: they erase the real records.']]]
+  };
+  var win = null, role = '', tab = 0, asked = null;
+  var mine = function () { var R = (S.user && S.user.roles) || []; return ORDER.filter(function (r) { return R.indexOf(r) >= 0; }); };
+  function paper() {
+    return '<div class="qg-paper"><h1>KAIROS quick guide · ' + esc(role) + '</h1><p>Procurement Unit · PRO NCR</p>' +
+      G[role].map(function (t) { return '<h2>' + esc(t[0]) + '</h2><ol>' + t[1].map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol>'; }).join('') + '</div>';
+  }
+  function preview() { var h = paper(); v90OpenPv('Quick guide · ' + role, h, function () { printSlip(h); }); }
+  var H = null;
+  function lib() { return H || (H = new Promise(function (ok, no) { if (window.html2pdf) return ok(window.html2pdf); var sc = document.createElement('script'); sc.src = 'html2pdf.bundle.min.js';
+    sc.onload = function () { ok(window.html2pdf); }; sc.onerror = function () { H = null; no(new Error('The PDF maker could not load. Check the internet connection.')); }; document.head.appendChild(sc); })); }
+  function pdf(b) {
+    var h = paper(), name = 'KAIROS quick guide ' + role + '.pdf'; b.disabled = true;
+    lib().then(function (l) { var host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0'; host.innerHTML = '<div style="width:180mm;background:#fff;color-scheme:light">' + h + '</div>'; document.body.appendChild(host);
+      return l().set({ margin: 15, filename: name, html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(host.firstChild).save().then(function () { host.remove(); }, function (e) { host.remove(); throw e; }); })
+      .then(function () { b.disabled = false; }, function (e) { b.disabled = false; fail("Couldn't save the quick guide")(e); });
+  }
+  function close() { if (!win) return; win.remove(); win = null; if (asked && document.contains(asked)) asked.focus(); }
+  function draw() {
+    var R = mine(), T = G[role];
+    win.innerHTML = '<div class="qgwin" role="dialog" aria-modal="true" aria-label="Quick guide"><header><div><b>Quick guide</b><small>' + esc((R.length > 1 ? '' : role + ' · ') + S.user.name) + '</small></div>' +
+      (R.length > 1 ? '<select aria-label="Role">' + R.map(function (r) { return '<option' + (r === role ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' : '') +
+      '<button type="button" class="qgx" data-qx aria-label="Close">×</button></header><nav role="tablist">' + T.map(function (t, i) { return '<button type="button" role="tab" aria-selected="' + (i === tab) + '" data-qt="' + i + '"><i>' + (i + 1) + '</i>' + esc(t[0]) + '</button>'; }).join('') +
+      '</nav><ol>' + T[tab][1].map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ol><footer><span>Only your own roles are shown.</span><button type="button" class="btn" data-qp>Print preview</button><button type="button" class="btn" data-qs>Save PDF</button><button type="button" class="btn primary" data-qx>Close</button></footer></div>';
+  }
+  function open(from) {
+    var R = mine(); if (!R.length || win) return; asked = from; if (R.indexOf(role) < 0) role = R[0]; tab = 0;
+    win = document.createElement('div'); win.className = 'qgveil'; document.body.appendChild(win); draw(); win.querySelector('[data-qx]').focus();
+    win.addEventListener('click', function (e) { var b;
+      if (e.target === win || e.target.closest('[data-qx]')) return close();
+      if ((b = e.target.closest('[data-qt]'))) { tab = +b.dataset.qt; draw(); win.querySelector('[data-qt="' + tab + '"]').focus(); return; }
+      if (e.target.closest('[data-qp]')) return preview();
+      if ((b = e.target.closest('[data-qs]'))) pdf(b); });
+    win.addEventListener('change', function (e) { if (e.target.tagName === 'SELECT') { role = e.target.value; tab = 0; draw(); win.querySelector('select').focus(); } });
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && win && !document.querySelector('.v90pv')) { e.stopPropagation(); close(); } }, true);
+  var btn = document.createElement('button'); btn.type = 'button'; btn.id = 'qgBtn'; btn.title = 'Quick guide'; btn.setAttribute('aria-label', 'Quick guide'); btn.innerHTML = '<b>?</b><span>Quick guide</span>';
+  btn.onclick = function () { open(btn); };
+  function place() { var f = document.querySelector('#ktop .lkfind'); if (f && (btn.parentNode !== f.parentNode || btn.nextSibling !== f)) f.parentNode.insertBefore(btn, f); btn.hidden = !(S.user && mine().length); }
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments); place(); return r; }; })(markTabs);
+  start = (function (orig) { return function () { close(); role = ''; return orig.apply(this, arguments).then(function (x) { place(); return x; }); }; })(start);
+  setInterval(function () { place(); if (win && !(S.token && S.user)) close(); }, 1500);   // a resumed session skips start(); sign-out closes the window
+})();
+</script><!--/quickguide-->
 </body>
 </html>
