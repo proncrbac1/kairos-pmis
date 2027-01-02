@@ -2858,8 +2858,27 @@ function getDashboard(token) {   // v61: shared per change for 10 minutes
   var hitD = null; try { hitD = cacheGetBig_(key); } catch (e) {} if (hitD) return hitD;
   var outD = getDashboard_(token); try { cachePutBig_(key, outD, 600); } catch (e) {} return outD;
 }
+/* v168: what the Supervisor and Admin see at a glance. Read only. */
+function glance168_(reg, by, rows) {
+  var byNo = {}; reg.forEach(function (r) { byNo[r.PR_No] = r; });
+  var log = [], last = {}, moved = {}, from = String(today_()).slice(0, 10);
+  from = new Date(Date.parse(from) - 7 * 864e5).toISOString().slice(0, 10);
+  rows_(TAB.log).forEach(function (e) {
+    var x = { at: String(e.At || ''), by: String(e.By || ''), ev: String(e.Event || ''), pr: String(e.PR_No || '') };
+    if (x.pr && x.at > (moved[x.pr] || '')) moved[x.pr] = x.at;
+    if (!last[x.by] || x.at >= last[x.by].at) last[x.by] = x;
+    if (x.at.slice(0, 10) >= from) log.push(x);
+  });
+  rows.forEach(function (o) {
+    var r = byNo[o.no] || {}, m = by[o.no] || {};
+    o.cu = r.Custody || ''; o.mv = moved[o.no] || ''; o.ev = Object.keys(m).map(function (k) { return String(jsonOf_(m[k].Data).evfrom || '').slice(0, 10); }).filter(Boolean).sort().pop() || '';
+  });
+  var staff = rows_(TAB.users).filter(function (u) { return String(u.Active).toLowerCase() !== 'no' && u.Active !== false; })
+    .map(function (u) { return { name: String(u.Name || ''), roles: String(u.Roles || '').split(/\s*,\s*/) }; });
+  return { log: log, last: last, staff: staff };
+}
 function getDashboard_(token) {
-  auth_(token);
+  var me168 = auth_(token);
   var reg = rows_(TAB.reg), ss = SpreadsheetApp.getActive();
   var ms = ss.getSheetByName(TAB.ms) ? rows_(TAB.ms) : [], by = {};
   ms.forEach(function (m) { (by[m.PR_No] = by[m.PR_No] || {})[m.Step_Id] = m; });
@@ -2888,7 +2907,9 @@ function getDashboard_(token) {
              dl: j('snod').intended || j('endorse').intended || '', dlk: /^SNOSS/.test(j('snod').form || j('snod').form) ? 'SNOSS' : (j('snod').form ? 'SNOD' : ''), mem: !!(j('endorse').enduser || j('endorse').gatepass) };
   });
   var nums = txRows_(reg, ms).rows.map(function (x) { return { t: x.type, d: d10(x.date), pr: x.pr, p: x.processor }; });
-  return { today: today_(), at: now_(), rows: rows, nums: nums };
+  var out = { today: today_(), at: now_(), rows: rows, nums: nums };
+  if (/Supervisor|Admin/.test(String(me168.roles))) out.gl = glance168_(reg, by, rows);
+  return out;
 }
 
 /* ============================== Reports (processors, supervisor, admin, Reports role) ============================== */
@@ -20960,6 +20981,306 @@ kwOpen = (function (orig) { return function (t) {
   var R = (S.user && S.user.roles) || [], only = R.indexOf('Post-procurement') >= 0 && !['Processor', 'Supervisor', 'Admin', 'RP'].some(function (x) { return R.indexOf(x) >= 0; });
   return orig.call(this, only && t.go === 'assess' ? Object.assign({}, t, { go: 'post' }) : t); }; })(kwOpen);
 </script><!--/v166post-->
+<style>
+/* v168 At a glance: frozen Dashboard, only the data scrolls */
+#dashView .glseg{display:inline-flex;border:1px solid var(--btn-line);border-radius:6px;overflow:hidden;background:var(--card)}
+#dashView .glseg button{height:24px;border:0;background:none;color:var(--ink);font:inherit;padding:0 10px;cursor:pointer}
+#dashView .glseg button[aria-pressed=true]{background:var(--accent);color:var(--on-accent);font-weight:700}
+#dashView.gl:not(.hidden){display:flex!important;flex-direction:column;height:100%;min-height:0;overflow:hidden}
+#dashView.gl>.titlerow{flex:none;margin-bottom:8px!important}
+#dashView.gl #dbBody{flex:1 1 auto!important;height:auto;min-height:0!important;overflow:auto!important;gap:8px;padding:1px 1px 2px}
+#dashView.gl #dbBody>*{flex:none}
+#dashView.gl #dbBody>.glbox,#dashView.gl #dbBody>.dtb{flex:1 1 0;min-height:170px;display:flex;flex-direction:column;overflow:hidden;margin:0}
+#dashView.gl .dtb>.dpn{overflow:auto;min-height:0;flex:1}
+#dashView.gl[data-gl=now] #dbPeriod,#dashView.gl[data-gl=now] #dbOffice,#dashView.gl[data-gl=now] #dbMode,#dashView.gl #dbSub{display:none!important}
+#dashView.gl #dbDrawer:not(.hidden){flex:1 1 0;min-height:200px;overflow:hidden;display:flex;flex-direction:column;margin-top:8px}
+#dashView.gl #dbDrawer:not(.hidden) .dbdr{flex:1;min-height:0;overflow:auto}
+#dashView.gl:has(#dbDrawer:not(.hidden)) #dbBody{flex:0 0 auto!important;overflow:visible!important}
+#dashView.gl .glkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+#dashView.gl .glkpis button{text-align:left;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;cursor:pointer}
+.glkpis span,.glflow span{display:block;font-size:10px;color:var(--muted)}
+.glkpis b{display:block;font-size:16px;font-weight:400}.glkpis button:first-child b{font-weight:700}
+.glkpis button[aria-pressed=true],#dashView.gl .glflow button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft)}
+#dashView .glflow{display:flex;flex-wrap:wrap;gap:2px;background:var(--card);border-radius:8px;box-shadow:var(--shadow);padding:4px}
+#dashView .glflow>*{flex:1 1 90px;border:1px solid transparent;background:none;border-radius:6px;padding:3px 6px;text-align:left;font:inherit;color:var(--ink);cursor:pointer}
+#dashView .glflow>div{cursor:default}
+#dashView .glbox{background:var(--card);border-radius:8px;box-shadow:var(--shadow)}
+.gltabs{display:flex;align-items:center;flex:none;border-bottom:1px solid var(--line);padding:0 4px;overflow-x:auto}
+.gltabs button{flex:none;border:0;background:none;padding:8px 10px;color:var(--muted);font:inherit;cursor:pointer;border-bottom:2px solid transparent}
+.gltabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.gltabs .glleg{margin-left:auto;display:flex;gap:10px;font-size:10px;color:var(--muted);white-space:nowrap;padding-right:6px}
+.glleg i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px}
+.glpane{flex:1;min-height:0;min-width:0;overflow:auto}
+#dashView.gl #dbBody>*{min-width:0}
+#dashView .glpane td{white-space:normal;overflow-wrap:anywhere}
+#dashView .glpane td.n,#dashView .glpane th.n{overflow-wrap:normal}
+.glpane table{width:100%;border-collapse:collapse}
+.glpane th,.glpane td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+.glpane th{position:sticky;top:0;background:var(--bg);font-size:10px;font-weight:400;color:var(--muted);z-index:1}
+.glpane td small{display:block;font-size:10px;color:var(--muted)}
+.glpane .n{text-align:right}.glpane tbody tr[data-gp],.glpane tbody tr[data-gn]{cursor:pointer}.glpane tbody tr[data-gp]:hover,.glpane tbody tr[data-gn]:hover{background:var(--hover)}
+.glbar{display:flex;gap:1px;height:10px;width:150px}.glbar i{display:block;height:10px}
+.gl-c{background:var(--accent)}.gl-o{background:#8fb4d9}.gl-w{background:var(--btn-line)}
+html[data-mode=light] .gl-o{background:#d9a42c}
+.glr{color:var(--bad)}.gla{color:var(--warn)}.glm{color:var(--muted)}
+.glhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex:none;padding:6px 8px 6px 10px;border-bottom:1px solid var(--line);font-weight:700}
+.glfoot{font-size:10px;color:var(--muted)}
+#glPv{position:fixed;inset:0;z-index:4000;background:var(--veil);display:flex;flex-direction:column}
+#glPv .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;background:var(--card);color:var(--ink)}#glPv .bar b{margin-right:auto}
+#glPv .pages{flex:1;overflow:auto;padding:12px;text-align:center}#glPv .pages img{width:min(1000px,100%);background:#fff;margin-bottom:12px;box-shadow:var(--shadow-up)}
+@media(max-width:800px){
+ #dashView.gl .glkpis{grid-template-columns:1fr 1fr}
+ #dashView.gl #dbBody>.glbox,#dashView.gl #dbBody>.dtb{flex:none;overflow:visible;min-height:0}
+ #dashView.gl .dtb>.dpn{overflow:auto}
+ .glpane{overflow-x:auto;overflow-y:visible}.glpane th,.glpane td{padding:5px 5px}.glpane th{position:static}.gltabs{position:sticky;top:0;background:var(--card);z-index:2}.gltabs .glleg,.glhide{display:none}.glbar{width:60px}
+}
+@media print{
+ body.gl-printing>*:not(#glPv){display:none!important}
+ body.gl-printing{background:#fff!important}
+ body.gl-printing #glPv{position:static;background:none;display:block}
+ body.gl-printing #glPv .bar{display:none}body.gl-printing #glPv .pages{padding:0;overflow:visible}
+ body.gl-printing #glPv .pages img{display:block;width:100%;margin:0;box-shadow:none;break-after:page}
+ body.gl-printing #glPv .pages img:last-child{break-after:auto}
+}
+</style>
+<script>
+/* KAIROS v168: approved "At a glance" mockup. Supervisor and Admin see, on the Dashboard, what is happening right now in the
+   unit and to each person; the period figures sit behind "For the period". Read only: no saving or routing rule changes. */
+(function () {
+  var has = function (x) { return ((S.user && S.user.roles) || []).indexOf(x) >= 0; };
+  var boss = function () { return has('Supervisor') || has('Admin'); };
+  var on = function () { return boss() && dbMode() === 'unit'; };
+  var st = { view: 'now', f: 'all', stage: null, tab: 'People', who: null };
+  /* a Supervisor or Admin lands on the unit; one who chose "Mine" before keeps it */
+  dbMode = (function (orig) { return function () { if (!S.db.who && boss()) { var k = ''; try { k = localStorage.getItem('kairos.dbWho') || ''; } catch (e) {} if (!k) S.db.who = 'unit'; } return orig.apply(this, arguments); }; })(dbMode);
+  var STG = ['Received', 'Checked', 'In procurement', 'Awarded', 'Delivery'];
+  var view = $('dashView'), seg = document.createElement('span');
+  seg.className = 'glseg'; seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Dashboard view');
+  seg.innerHTML = '<button type="button" data-v="now">Right now</button><button type="button" data-v="per">For the period</button>';
+  var out = document.createElement('button'); out.type = 'button'; out.className = 'btn'; out.textContent = 'Print / Save';
+  var filt = view.querySelector('.dfilt'); filt.insertBefore(seg, filt.firstChild); filt.appendChild(out);
+  var shutDrawer = function () { $('dbDrawer').classList.add('hidden'); };
+  seg.addEventListener('click', function (e) { var b = e.target.closest('button'); if (!b) return; st.view = b.dataset.v; st.who = null; shutDrawer(); drawDash(); });
+
+  /* ---------- the PRs in hand, one line per person's piece of work ---------- */
+  function items(d) {
+    var today = d.today, week = new Date(Date.parse(today) + 7 * 864e5).toISOString().slice(0, 10), out = [];
+    d.rows.filter(function (r) { return r.route === 'Unit'; }).forEach(function (r) {
+      var post = !!(r.pa && r.pn), proc = dbOngoing(r) || (r.st === ST.PROC && !!r.next);
+      if (!post && !proc) return;
+      var c = String(r.cu || ''), moving = / · out since | · to receive$|^RP · /.test(c), last = [r.mv, r.upd, r.made].filter(Boolean).sort().pop();
+      var k = moving ? 'o' : r.wait ? 'w' : 'c';
+      var where = moving ? 'Papers out · ' + c.replace(/ · out since .*/, '') : r.wait ? String(r.wait) : 'Can do now';
+      var stage = post || r.conf || r.pa ? 4 : r.st === ST.PROC ? (r.awd ? 3 : 2) : (r.st === ST.ASSESS || r.st === ST.ACK) ? 1 : 0;
+      var base = { no: r.no, title: r.part || r.eu || '', stage: stage, k: k, where: where, idle: last ? wdaysSince(last) : 0, ev: r.ev && r.ev >= today && r.ev <= week ? r.ev : '' };
+      var add = function (who, step) { out.push(Object.assign({ who: who, step: step }, base)); };
+      if (r.st === ST.FOR_RELEASE || r.st === ST.RESUB) add('role:RP', dbStage(r));
+      else {
+        if (proc && r.proc) add(r.proc, dbStage(r));
+        if (post) add('role:Post-procurement', r.pn);
+      }
+    });
+    return out;
+  }
+  function people(d, all) {
+    var staff = (d.gl && d.gl.staff) || [], is = function (u, x) { return u.roles.indexOf(x) >= 0; };
+    var P = staff.filter(function (u) { return is(u, 'Processor'); }).map(function (u) { return { id: u.name, name: u.name, role: 'Processor', by: [u.name] }; });
+    ['RP', 'Post-procurement'].forEach(function (role) {
+      var n = staff.filter(function (u) { return is(u, role); }).map(function (u) { return u.name; });
+      if (n.length || all.some(function (x) { return x.who === 'role:' + role; })) P.push({ id: 'role:' + role, name: n.join(', ') || 'No one assigned', role: role, by: n });
+    });
+    all.forEach(function (x) { if (x.who.indexOf('role:') && !P.some(function (p) { return p.id === x.who; })) P.push({ id: x.who, name: x.who, role: 'Processor', by: [x.who] }); });
+    return P;
+  }
+  var FIL = { all: ['Ongoing PRs', function () { return 1; }], stuck: ['Stuck', function (x) { return x.idle >= 3; }], out: ['Papers out', function (x) { return x.k === 'o'; }], ev: ['Event within 7 days', function (x) { return !!x.ev; }] };
+  var uniq = function (L) { var s = {}; L.forEach(function (x) { s[x.no] = 1; }); return Object.keys(s).length; };
+  var days = function (n) { return '<span class="' + (n >= 5 ? 'glr' : n >= 3 ? 'gla' : '') + '">' + n + '</span>'; };
+  var doneMonth = function (d) { return d.rows.filter(function (r) { return r.route === 'Unit' && r.st === ST.DONE && String(r.comp || '').slice(0, 7) === d.today.slice(0, 7); }).length; };
+  function when(at, today) {
+    var day = String(at).slice(0, 10), t = String(at).slice(11, 16), h = Number(t.slice(0, 2)), tm = t ? ((h % 12) || 12) + ':' + t.slice(3) + (h < 12 ? ' AM' : ' PM') : '';
+    return day === today ? tm : md(day) + (tm ? ', ' + tm : '');
+  }
+  var monday = function (today) { var t = new Date(today + 'T00:00:00Z'), w = (t.getUTCDay() + 6) % 7; return new Date(t.getTime() - w * 864e5).toISOString().slice(0, 10); };
+  function perRows(d, all, shown) {
+    var log = (d.gl && d.gl.log) || [], last = (d.gl && d.gl.last) || {}, mon = monday(d.today);
+    return people(d, all).map(function (p) {
+      var m = shown.filter(function (x) { return x.who === p.id; }), l = p.by.map(function (n) { return last[n]; }).filter(Boolean).sort(function (a, b) { return a.at < b.at ? 1 : -1; })[0];
+      return { p: p, m: m, stuck: m.filter(function (x) { return x.idle >= 3; }).length, old: m.length ? Math.max.apply(null, m.map(function (x) { return x.idle; })) : 0,
+               done: log.filter(function (e) { return p.by.indexOf(e.by) >= 0 && e.at.slice(0, 10) >= mon; }).length, last: l };
+    }).sort(function (a, b) { return b.stuck - a.stuck || b.old - a.old || b.m.length - a.m.length; });
+  }
+  function prTable(rows, names) {
+    if (!rows.length) return '<div class="dt-empty">No PRs here.</div>';
+    return '<table><thead><tr><th>PR</th><th>Step</th><th class="glhide">Where it is</th><th class="n">Days idle</th>' + (names ? '<th>With</th>' : '') + '</tr></thead><tbody>' +
+      rows.slice().sort(function (a, b) { return b.idle - a.idle; }).map(function (x) {
+        return '<tr data-gn="' + esc(x.no) + '" tabindex="0"><td>' + esc(x.no) + '<small>' + esc(String(x.title).slice(0, 70)) + (x.ev ? ' · <span class="gla">event ' + md(x.ev) + '</span>' : '') + '</small></td><td>' + esc(x.step) + '</td><td class="glhide">' + esc(x.where) + '</td><td class="n">' + days(x.idle) + '</td>' + (names ? '<td>' + esc(names[x.who] || x.who) + '</td>' : '') + '</tr>';
+      }).join('') + '</tbody></table>';
+  }
+  function model() {
+    var d = S.db.data, all = items(d), names = {};
+    people(d, all).forEach(function (p) { names[p.id] = p.id.indexOf('role:') ? p.name : p.role; });
+    var shown = all.filter(function (x) { return FIL[st.f][1](x) && (st.stage === null || x.stage === st.stage); });
+    return { d: d, all: all, shown: shown, names: names };
+  }
+  function drawNow() {
+    var M = model(), d = M.d, all = M.all, shown = M.shown, body = $('dbBody');
+    var h = '<div class="glkpis">' + Object.keys(FIL).map(function (k) { var n = uniq(all.filter(FIL[k][1])); return '<button type="button" data-gf="' + k + '" aria-pressed="' + (st.f === k && k !== 'all') + '"><span>' + FIL[k][0] + '</span><b class="' + (k === 'stuck' && n ? 'glr' : '') + '">' + n + '</b></button>'; }).join('') + '</div>';
+    h += '<div class="glflow">' + STG.map(function (s, i) { return '<button type="button" data-gs="' + i + '" aria-pressed="' + (st.stage === i) + '"><span>' + s + '</span>' + uniq(all.filter(function (x) { return x.stage === i && FIL[st.f][1](x); })) + '</button>'; }).join('') + '<div><span>Completed, this month</span>' + doneMonth(d) + '</div></div>';
+    var drill = st.tab === 'People' && (st.who || st.stage !== null || st.f !== 'all'), pane;
+    h += '<div class="glbox"><div class="gltabs" role="tablist">' + ['People', 'Needs attention', 'Today'].map(function (t) { return '<button type="button" role="tab" data-gt="' + t + '" aria-selected="' + (st.tab === t) + '">' + t + '</button>'; }).join('') +
+      (st.tab === 'People' && !drill ? '<span class="glleg"><span><i class="gl-c"></i>Can do now</span><span><i class="gl-o"></i>Papers out</span><span><i class="gl-w"></i>Waiting</span></span>' : '') + '</div>';
+    if (drill) {
+      var m = st.who ? shown.filter(function (x) { return x.who === st.who; }) : shown;
+      h += '<div class="glhead"><span>' + esc(st.who ? M.names[st.who] || st.who : st.stage !== null ? STG[st.stage] : FIL[st.f][0]) + ' · ' + uniq(m) + ' PR' + (uniq(m) === 1 ? '' : 's') + '</span><button type="button" class="btn" data-gx="1">Close</button></div>';
+      pane = prTable(m, st.who ? null : M.names);
+    } else if (st.tab === 'People') {
+      var R = perRows(d, all, shown), max = Math.max.apply(null, [1].concat(R.map(function (r) { return r.m.length; })));
+      pane = '<table><thead><tr><th>Personnel</th><th class="n">PRs</th><th>Load</th><th class="n">Stuck</th><th class="n glhide">Longest idle</th><th class="n glhide">Done this week</th><th class="glhide">Last action</th></tr></thead><tbody>' + R.map(function (r) {
+        return '<tr data-gp="' + esc(r.p.id) + '" tabindex="0"><td>' + esc(r.p.name) + '<small>' + r.p.role + '</small></td><td class="n">' + r.m.length + '</td><td><div class="glbar">' + ['c', 'o', 'w'].map(function (k) { var c = r.m.filter(function (x) { return x.k === k; }).length; return c ? '<i class="gl-' + k + '" style="width:' + (c / max * 100) + '%" title="' + c + '"></i>' : ''; }).join('') + '</div></td><td class="n">' + (r.stuck ? '<span class="glr">' + r.stuck + '</span>' : '<span class="glm">0</span>') + '</td><td class="n glhide">' + days(r.old) + '</td><td class="n glhide">' + r.done + '</td><td class="glhide">' + (r.last ? esc(r.last.ev) + '<small>' + esc((r.last.pr ? r.last.pr + ' · ' : '') + when(r.last.at, d.today)) + '</small>' : '<span class="glm">—</span>') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+    } else if (st.tab === 'Needs attention') pane = prTable(shown.filter(function (x) { return x.idle >= 3 || x.ev; }), M.names);
+    else {
+      var T = ((d.gl && d.gl.log) || []).filter(function (e) { return e.at.slice(0, 10) === d.today; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
+      pane = T.length ? '<table><tbody>' + T.map(function (e) { return '<tr' + (e.pr ? ' data-gn="' + esc(e.pr) + '" tabindex="0"' : '') + '><td class="glm">' + when(e.at, d.today) + '</td><td>' + esc(e.by) + '</td><td>' + esc(e.ev) + (e.pr ? ' · ' + esc(e.pr) : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="dt-empty">Nothing recorded yet today.</div>';
+    }
+    h += '<div class="glpane">' + pane + '</div></div><div class="glfoot">Days are working days. Stuck means no movement for 3 days or more. Done this week counts the actions each person recorded.</div>';
+    var old = body.querySelector('.glpane'), top = old ? old.scrollTop : 0, key = st.tab + st.who + st.stage + st.f;
+    body.innerHTML = h;
+    if (key === st.key) body.querySelector('.glpane').scrollTop = top;
+    st.key = key;
+  }
+
+  drawDash = (function (orig) { return function () {
+    var gl = !!S.db.data && on(); view.classList.toggle('gl', gl); view.dataset.gl = gl ? st.view : '';
+    seg.style.display = out.style.display = gl ? '' : 'none';
+    [].forEach.call(seg.children, function (b) { b.setAttribute('aria-pressed', b.dataset.v === st.view); });
+    if (gl && st.view === 'now') { shutDrawer(); $('dbTitle').textContent = 'Dashboard'; $('dbSeg').style.display = has('Processor') || has('RP') || has('Post-procurement') ? '' : 'none'; [].forEach.call($('dbSeg').children, function (b) { b.setAttribute('aria-pressed', b.dataset.m === 'unit'); }); return drawNow(); }
+    return orig.apply(this, arguments); }; })(drawDash);
+  /* in "For the period", what is already shown in "Right now" is not shown twice */
+  dbCollapsible = (function (orig) { return function () {
+    if (on()) {
+      [].forEach.call($('dbBody').querySelectorAll('.dpn'), function (p) { if (/^(Where the|Workload by processor|Waiting the longest)/.test(p.querySelector('h3').textContent.trim())) p.remove(); });
+      var k = $('dbBody').querySelector('.kpi[data-k=ong]'); if (k) k.remove();
+    }
+    return orig.apply(this, arguments); }; })(dbCollapsible);
+
+  $('dbBody').addEventListener('click', function (e) {
+    var t = e.target.closest('[data-gf],[data-gs],[data-gt],[data-gp],[data-gx],[data-gn]'); if (!t) return; var g = t.dataset;
+    if (g.gn) return dbOpen(g.gn);
+    if (g.gf) { st.f = st.f === g.gf ? 'all' : g.gf; st.who = null; st.tab = 'People'; }
+    else if (g.gs !== undefined) { st.stage = st.stage === +g.gs ? null : +g.gs; st.who = null; st.tab = 'People'; }
+    else if (g.gt) { st.tab = g.gt; st.who = null; }
+    else if (g.gp) st.who = g.gp;
+    else { st.who = null; st.stage = null; st.f = 'all'; }
+    drawNow();
+  });
+  $('dbBody').addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.target.matches('tr[data-gp],tr[data-gn]')) e.target.click(); });
+
+  /* ---------- Print / Save JPG / Save PDF: A4 landscape pages, black on white ---------- */
+  var TH = function (h) { return '<tr>' + h.map(function (x) { return '<th style="text-align:left;padding:4px 6px;border-bottom:1.5px solid #333;font-size:10px">' + x + '</th>'; }).join('') + '</tr>'; };
+  var TR = function (c) { return '<tr>' + c.map(function (x) { return '<td style="padding:4px 6px;border-bottom:1px solid #ccc;white-space:nowrap;overflow:hidden;max-width:300px">' + x + '</td>'; }).join('') + '</tr>'; };
+  var boxes = function (L) { return '<div style="display:flex;gap:8px;margin:0 0 10px">' + L.map(function (x) { return '<div style="flex:1;border:1px solid #999;border-radius:6px;padding:6px 8px"><div style="font-size:10px">' + x[0] + '</div><div style="font-size:16px;font-weight:700">' + x[1] + '</div></div>'; }).join('') + '</div>'; };
+  function sections() {
+    var d = S.db.data, S1 = [];
+    if (st.view === 'now') {
+      var M = model(), R = perRows(d, M.all, M.all);
+      var top = boxes(Object.keys(FIL).map(function (k) { return [FIL[k][0], uniq(M.all.filter(FIL[k][1]))]; })) +
+        boxes(STG.map(function (s, i) { return [s, uniq(M.all.filter(function (x) { return x.stage === i; }))]; }).concat([['Completed, this month', doneMonth(d)]]));
+      S1.push({ title: 'Personnel', top: top, head: ['Personnel', 'Role', 'PRs', 'Can do now', 'Papers out', 'Waiting', 'Stuck', 'Longest idle', 'Done this week', 'Last action'], rows: R.map(function (r) {
+        var c = function (k) { return r.m.filter(function (x) { return x.k === k; }).length; };
+        return [esc(r.p.name), r.p.role, r.m.length, c('c'), c('o'), c('w'), r.stuck, r.old, r.done, r.last ? esc(r.last.ev) + ' · ' + when(r.last.at, d.today) : '—']; }) });
+      S1.push({ title: 'Needs attention', head: ['PR', 'Particulars', 'Step', 'Where it is', 'Days idle', 'With'], rows: M.all.filter(function (x) { return x.idle >= 3 || x.ev; }).sort(function (a, b) { return b.idle - a.idle; }).map(function (x) {
+        return [esc(x.no), esc(String(x.title).slice(0, 40)), esc(x.step) + (x.ev ? ' · event ' + md(x.ev) : ''), esc(x.where), x.idle, esc(M.names[x.who] || x.who)]; }) });
+    } else {
+      var txt = function (e) { return esc(e ? e.textContent.trim() : ''); };
+      var top2 = boxes([].map.call($('dbBody').querySelectorAll('.kpi'), function (k) { return [txt(k.querySelector('.kh')), txt(k.querySelector('b,.v'))]; }));
+      var R2 = d.rows.filter(function (r) { return r.route === 'Unit' && (!S.db.office || r.off === S.db.office) && (!S.db.mode || r.mode === S.db.mode); });
+      var yr = S.db.period === 'all' ? d.today.slice(0, 4) : S.db.period.slice(2, 6);
+      S1.push({ title: 'Received vs processed per month, ' + yr, top: top2, head: ['Month', 'Received', 'Processed'], rows: MON.map(function (m, i) { var key = yr + '-' + ('0' + (i + 1)).slice(-2);
+        return [m, R2.filter(function (r) { return r.rec.slice(0, 7) === key; }).length, R2.filter(function (r) { return dbProcessed(r) && dbProcDate(r).slice(0, 7) === key; }).length]; }) });
+      [].forEach.call($('dbBody').querySelectorAll('table.tt'), function (t) {
+        S1.push({ title: 'Turnaround, median days', head: [].map.call(t.querySelectorAll('th'), txt), rows: [].map.call(t.querySelectorAll('tbody tr'), function (r) { return [].map.call(r.children, txt); }) }); });
+      var modes = {}; R2.filter(function (r) { return dbProcessed(r) && dbIn(dbProcDate(r)); }).forEach(function (r) { modes[r.mode] = (modes[r.mode] || 0) + 1; });
+      S1.push({ title: 'Processed by mode', head: ['Mode', 'Processed'], rows: Object.keys(modes).map(function (m) { return [esc(m), modes[m]]; }) });
+    }
+    return S1;
+  }
+  function pages() {
+    var d = S.db.data, sel = function (id) { var e = $(id); return e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''; };
+    var head = '<div style="font-size:15px;font-weight:700">Procurement Unit · ' + (st.view === 'now' ? 'Right now' : 'For the period') + '</div><div style="margin:2px 0 10px">PRO NCR · As of ' + esc(when(d.at, '') || d.today) + (st.view === 'per' ? ' · ' + esc(sel('dbPeriod') + ' · ' + sel('dbOffice') + ' · ' + sel('dbMode')) : '') + '</div>';
+    var P = [], cur = null, room = 0;
+    var open = function (extra) { cur = head + (extra || ''); room = 670 - (extra ? 125 : 0); };
+    var close = function () { if (cur !== null) P.push(cur); cur = null; };
+    sections().forEach(function (s, n) {
+      var i = 0;
+      do {
+        if (cur === null) open(n === 0 ? s.top : ''); else if (room < 100) { close(); open(); }
+        var take = Math.max(1, Math.floor((room - 50) / 28)), rows = s.rows.slice(i, i + take);
+        cur += '<div style="font-size:12px;font-weight:700;margin:8px 0 2px">' + esc(s.title) + (i ? ' (continued)' : '') + '</div>' + (rows.length ? '<table style="width:100%;border-collapse:collapse">' + TH(s.head) + rows.map(TR).join('') + '</table>' : '<div>Nothing to list.</div>');
+        room -= 50 + rows.length * 28; i += take;
+        if (i < s.rows.length) close();
+      } while (i < s.rows.length);
+    });
+    close(); return P;
+  }
+  var lib = null;
+  function h2p() {
+    return lib || (lib = new Promise(function (ok, no) { if (window.html2pdf) return ok(window.html2pdf); var sc = document.createElement('script'); sc.src = 'html2pdf.bundle.min.js';
+      sc.onload = function () { ok(window.html2pdf); }; sc.onerror = function () { lib = null; no(new Error('The PDF maker could not load. Check the internet connection.')); }; document.head.appendChild(sc); }));
+  }
+  function canvases() {
+    return h2p().then(function (L) {
+      var P = pages(), done = [];
+      return P.reduce(function (q, h, i) { return q.then(function () {
+        var host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;width:1123px;height:0;overflow:hidden';
+        var el = document.createElement('div'); el.style.cssText = 'width:1123px;height:793px;box-sizing:border-box;padding:36px 40px;background:#fff;color:#000;font:11px/1.35 Verdana,\'DejaVu Sans\',sans-serif;position:relative;overflow:hidden';
+        el.innerHTML = h + '<div style="position:absolute;right:40px;bottom:16px;font-size:10px">Page ' + (i + 1) + ' of ' + P.length + '</div>';
+        host.appendChild(el); document.body.appendChild(host);
+        return L().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }, html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 } }).from(el).toCanvas().get('canvas').then(function (c) { done.push(c); host.remove(); }, function (e) { host.remove(); throw e; });
+      }); }, Promise.resolve()).then(function () { return done; });
+    });
+  }
+  var fname = function (x) { return 'KAIROS ' + (st.view === 'now' ? 'at a glance ' : 'period figures ') + S.db.data.today + '.' + x; };
+  function saveAs(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000); }
+  function jpg(C) {
+    var all = document.createElement('canvas'); all.width = C[0].width; all.height = C.reduce(function (n, c) { return n + c.height; }, 0);
+    var g = all.getContext('2d'), y = 0; g.fillStyle = '#fff'; g.fillRect(0, 0, all.width, all.height); C.forEach(function (c) { g.drawImage(c, 0, y); y += c.height; });
+    all.toBlob(function (b) { saveAs(b, fname('jpg')); }, 'image/jpeg', .92);
+  }
+  function pdf(C) {
+    return h2p().then(function (L) {
+      var el = document.createElement('div');
+      return L().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' } }).from(el).toPdf().get('pdf').then(function (p) {
+        while (p.internal.getNumberOfPages() > 1) p.deletePage(p.internal.getNumberOfPages());
+        C.forEach(function (c, i) { if (i) p.addPage('a4', 'landscape'); p.addImage(c.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 297, 209.8); });
+        saveAs(p.output('blob'), fname('pdf'));
+      });
+    });
+  }
+  function preview() {
+    out.disabled = true;
+    canvases().then(function (C) {
+      var pv = document.createElement('div'); pv.id = 'glPv'; pv.setAttribute('role', 'dialog'); pv.setAttribute('aria-label', 'Print preview');
+      pv.innerHTML = '<div class="bar"><b>Print preview · ' + C.length + ' page' + (C.length > 1 ? 's' : '') + ' · A4 landscape</b><button type="button" class="btn primary" data-a="print">Print</button><button type="button" class="btn" data-a="jpg">Save JPG</button><button type="button" class="btn" data-a="pdf">Save PDF</button><button type="button" class="btn" data-a="close">Close</button></div><div class="pages"></div>';
+      C.forEach(function (c) { var im = new Image(); im.src = c.toDataURL('image/png'); im.alt = 'Report page'; pv.lastChild.appendChild(im); });
+      var esc_ = function (e) { if (e.key === 'Escape') shut(); };
+      var shut = function () { pv.remove(); document.removeEventListener('keydown', esc_); };
+      document.addEventListener('keydown', esc_);
+      pv.addEventListener('click', function (e) {
+        var a = e.target.dataset.a; if (!a) return;
+        if (a === 'close') return shut();
+        if (a === 'jpg') return jpg(C);
+        if (a === 'pdf') return pdf(C).catch(fail("Couldn't make the PDF"));
+        var pg = document.createElement('style'); pg.textContent = '@page{size:A4 landscape;margin:0}'; document.head.appendChild(pg); document.body.classList.add('gl-printing');
+        var after = function () { document.body.classList.remove('gl-printing'); pg.remove(); window.removeEventListener('afterprint', after); };
+        window.addEventListener('afterprint', after); window.print();
+      });
+      document.body.appendChild(pv);
+    }).catch(fail("Couldn't make the preview")).then(function () { out.disabled = false; });
+  }
+  out.onclick = preview;
+})();
+</script><!--/v168glance-->
 <style id="v167css">
 /* v167 · groups on the PR page, one line per PR in My Work */
 .gh167{display:flex;align-items:center;gap:8px;width:100%;min-height:32px;padding:4px 14px;border:0;border-top:1px solid var(--line);background:var(--hover);color:var(--ink);font:inherit;font-size:11px;text-align:left;cursor:pointer}
