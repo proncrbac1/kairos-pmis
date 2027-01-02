@@ -798,8 +798,13 @@ function bootstrap(token) {
   };
 }
 
+function healMemos_(L) {
+  if (IN_LOCK_) return;
+  try { var todo = L.filter(function (r) { return r.Status === ST.PROC && /^Endorsement memo/.test(String(r.Next_Step || '')) && (fl157_(r.PR_No).snod || {}).s === 'na' && is157_(ms157_(msState_(r), 'endorse'), 'na'); });
+    if (todo.length) withLock_(function () { todo.forEach(function (r) { refreshNext_(findPR_(r.PR_No), now_()); setCustody_(r.PR_No); }); }); } catch (e) { console.log('memos', e); }
+}
 function refresh(token) {
-  auth_(token);
+  auth_(token); healMemos_(rows_(TAB.reg));
   var C = CacheService.getScriptCache(), key = 'rv:' + (C.get('pulse') || '0') + ':' + today_();
   try { var nn = Number(C.get(key + ':n') || 0); if (nn) { var ks = []; for (var i = 0; i < nn; i++) ks.push(key + ':' + i); var got = C.getAll(ks), txt = '';
     for (var j = 0; j < nn; j++) { if (got[ks[j]] == null) { txt = ''; break; } txt += got[ks[j]]; } if (txt) return JSON.parse(txt); } } catch (e) {}
@@ -1124,7 +1129,7 @@ function getPR(token, prNo) {
   auth_(token);
   var r = findPR_(prNo);
   if (!r) throw new Error('PR ' + prNo + ' was not found.');
-  return full_(r);
+  healMemos_([r]); return full_(findPR_(prNo));
 }
 
 /* Everything the screens need about one PR. */
@@ -1689,6 +1694,7 @@ function trackData_(code) {
     st.forEach(function (x) { byId[x.id] = x; });
     /* v30: the procurement steps the end-user can tap open: numbers and dates only (no suppliers or amounts) */
     var nowSet = false;
+    st = st.filter(function (x) { return !is157_(x, 'na'); });
     st.filter(function (x) { return x.applicable && x.lane !== 'post'; }).forEach(function (x) {
       var lines = [], f = x.fields || [];
       if (x.docNo) lines.push(String(x.docNo) + (x.docNo2 ? ' · ' + x.docNo2 : ''));
@@ -1703,10 +1709,10 @@ function trackData_(code) {
     });
     if (EU_AWARD.some(function (id) { return byId[id] && byId[id].applicable && byId[id].done; })) { stage = 3; title = 'Awarded'; sub = 'Waiting for the supplier to conform.'; }
     if (r.Processed_At || s === ST.DONE) {
-      var sn = byId.snod, en = byId.endorse, svc = sn && /^SNOSS/.test(String(sn.values.form || ''));
+      var sn = byId.snod, en = byId.endorse, no = is157_(sn, 'na'); if (no) { sn = null; en = is157_(en, 'na') ? null : en; } var svc = sn && /^SNOSS/.test(String(sn.values.form || ''));
       var when = sn && sn.values.intended ? euDate_(sn.values.intended) : '';
       stage = 4; title = svc ? 'For service' : 'For delivery';
-      sub = when ? (svc ? 'Service scheduled on ' : 'Delivery scheduled on ') + when : 'The Procurement Unit is preparing the notice to the supplier.';
+      sub = when ? (svc ? 'Service scheduled on ' : 'Delivery scheduled on ') + when : no ? '' : 'The Procurement Unit is preparing the notice to the supplier.';
       if (when) { var si = -1; ev.forEach(function (e, i) { if (e.label === EU_LABEL.snod) si = i; });
         ev.splice(si < 0 ? ev.length : si + 1, 0, { label: (svc ? 'Service scheduled: ' : 'Delivery scheduled: ') + when, at: String(sn.doneAt || sn.values.issued || ''), now: s !== ST.DONE }); }
       var items = [];
@@ -2249,6 +2255,7 @@ function msState_(r) {
   v21Legacy_(rows);
   var TRR = tab_(TAB.tr) ? (byPr_(TAB.tr)[r.PR_No] || []) : [], FL = jsonOf_((rows.flags157 || {}).Data);
   var vs = rows.vstore ? jsonOf_(rows.vstore.Data) : {};
+  var memosNa_ = (FL.snod || {}).s === 'na' ? FL.snod : null;
   var items = Number(vs.items) || 0, avail = (vs.avail === '' || vs.avail == null) ? NaN : Number(vs.avail);   // v61: blank is not 0
   return list.map(function (st) {
     var v = {}, docNo = '', row = null, startedAt = '', doneAt = '';
@@ -2274,9 +2281,11 @@ function msState_(r) {
     var done = applicable && isDone_(st, v, prior) && legsDone_(TRR, st.id, prior, r), full = done;
     if (fl && fl.s === 'later' && done) fl = null;
     if (fl) done = applicable && fl.s === 'na';
+    /* no SNOD / SNOSS, no memos: they follow it, unless they are finished, reopened or already with the RP */
+    if (st.id === 'endorse' && memosNa_ && applicable && !done && (!fl || fl.s === 'later') && !TRR.some(function (t) { return t.Step_Id === 'endorse'; })) { fl = { s: 'na', auto: 1, why: 'SNOD / SNOSS is Not applicable: ' + memosNa_.why, by: memosNa_.by, at: memosNa_.at }; done = true; }
     if (done && !doneAt && st.doc) doneAt = startedAt;
     return { id: st.id, name: st.name, stage: st.stage, fields: st.fields, doc: st.doc, series: st.series, copy: st.copy, note: st.note, tag: st.tag, lane: st.lane || 'proc',
-             values: v, docNo: docNo, docNo2: v.control2 || '', applicable: applicable, done: done, startedAt: startedAt, doneAt: doneAt, flag: fl ? { s: fl.s, kind: fl.kind || '', why: fl.why || '', by: fl.by || '', at: fl.at || '', chg: fl.chg || '', full: full } : null };
+             values: v, docNo: docNo, docNo2: v.control2 || '', applicable: applicable, done: done, startedAt: startedAt, doneAt: doneAt, flag: fl ? { s: fl.s, auto: fl.auto || 0, kind: fl.kind || '', why: fl.why || '', by: fl.by || '', at: fl.at || '', chg: fl.chg || '', full: full } : null };
   });
 }
 /* Keeps Next_Step / Step_Since on the register, and finishes the PR when every applicable milestone is done.
@@ -4971,7 +4980,7 @@ function setNotApplicable(token, prNo, id, why) {
     if (x.done || x.docNo || open157_(x) || trOf_(prNo).some(function (t) { return t.Step_Id === id; }) || flds157_(x).some(function (f) { return String(x.values[f.key] || '').trim() !== ''; })) throw new Error('Something is already recorded here, so it cannot be Not applicable.');
     var b = before157_(C.r, C.L, x); if (b) throw new Error('This step is not open yet. Finish first: ' + b + '.');
     C.F[id] = { s: 'na', name: x.name, lane: x.lane, why: why, by: C.u.name, at: C.at }; putFl157_(prNo, C.F, C.at);
-    log_(C.u.name, prNo, x.name + ': Not applicable', 'Reason: ' + why);
+    log_(C.u.name, prNo, x.name + ': Not applicable', 'Reason: ' + why + (is157_(ms157_(msState_(C.r), 'endorse'), 'na') ? ' · The endorsement memos are Not applicable too' : ''));
     return end157_(C, prNo);
   });
 }
@@ -4989,6 +4998,7 @@ function goBack(token, prNo, id, kind, why) {
     if (id === 'turn') return turnBack157_(token, prNo, why);
     var C = at157_(token, prNo, id), x = C.x, f = C.F[id]; why = why157_(why, 1);
     if (C.r.Status === ST.DONE && !seesAll_(C.u.roles)) throw new Error('This PR is Completed. Only the Supervisor or the Admin can reopen a step.');
+    if (x.flag && x.flag.auto) throw new Error('The endorsement memos follow the SNOD / SNOSS. Go back on that step instead.');
     if (is157_(x, 'na')) { delete C.F[id]; putFl157_(prNo, C.F, C.at); log_(C.u.name, prNo, x.name + ': opened again', 'Reason: ' + why + ' · Was Not applicable: ' + f.why + ' (' + f.by + ', ' + day157_(f.at) + ')'); return end157_(C, prNo, 1); }
     if (is157_(x, 're')) throw new Error('This step is already reopened.');
     if (!x.done && !is157_(x, 'check')) throw new Error('This step is not finished yet, so there is nothing to go back to.');
@@ -20391,7 +20401,7 @@ function items157(d, id) { var x = k62M(d, id), s = fs157(x), t = id === 'turn',
   var na = s === 'na' ? 'Already set' : id !== 'snod' ? 'No. This milestone is always required.' : fin || begun || s ? 'Something is already recorded here' : bl ? 'This step is not open yet' : '';
   var lead = (S.user.roles || []).some(function (r) { return r === 'Supervisor' || r === 'Admin'; }), dn = d.pr.Status === ST.DONE;
   var back = s === 'na' ? '' : s === 're' ? 'Already reopened' : sp && fin ? 'A finished verification stays as decided' : t && fin && dn ? 'This PR is Completed. Go back on the step that is wrong instead.' : !fin && s !== 'check' ? 'Nothing to go back to yet' : out ? 'The papers are out. Wait for them to come back.' : dn && !lead ? 'This PR is Completed. Only the Supervisor or the Admin can reopen a step.' : '';
-  return [['later', 'Do later', later || 'Takes it off Can do now. Finish it before the PR is Completed', !!later], ['na', 'Not applicable', na || 'Skip it, with a reason', !!na], ['back', 'Go back', back || (s === 'na' ? 'Open it again' : 'Reopen it to correct it'), !!back]]; }
+  if ((x.flag || {}).auto) back = ''; return [['later', 'Do later', later || 'Takes it off Can do now. Finish it before the PR is Completed', !!later], ['na', 'Not applicable', na || 'Skip it, with a reason', !!na], ['back', 'Go back', back || ((x.flag || {}).auto ? 'Opens the SNOD / SNOSS and the memos again' : s === 'na' ? 'Open it again' : 'Reopen it to correct it'), !!back]]; }
 function shut157() { var m = document.querySelector('.pop157'); if (m) m.remove(); [].forEach.call(document.querySelectorAll('[data-m157][aria-expanded="true"]'), function (b) { b.setAttribute('aria-expanded', 'false'); }); }
 function pop157(btn) { var was = btn.getAttribute('aria-expanded') === 'true'; shut157(); if (was) return; var a = btn.dataset.m157.split('|'), w = btn.closest('.kov'), d = w && w._c157 ? w._c157.d : S.det[a[1]]; if (!d) return;
   var m = document.createElement('div'); m.className = 'pop157'; m.setAttribute('role', 'menu'); m.innerHTML = items157(d, a[0]).map(function (i) { return '<button type="button" role="menuitem" data-k157="' + i[0] + '"' + (i[3] ? ' disabled' : '') + '>' + ic157(i[0] === 'back' ? 're' : i[0]) + '<b>' + i[1] + '</b><small>' + esc(i[2]) + '</small></button>'; }).join('');
@@ -20418,11 +20428,11 @@ function put157(D, b, view, args, msg, then) { var no = args[1]; busy(b, true, '
   call.apply(null, [args[0], S.token].concat(args.slice(1))).then(function (r) { if (D) D.close(); S.det[view] = r; S.jr.last[view] = ''; afterAction(view, r, 's', typeof msg === 'function' ? msg(r) : msg, ''); var o = S.det[view === 'post' ? 'assess' : 'post']; if (o && o.pr && o.pr.PR_No === no) S.det[view === 'post' ? 'assess' : 'post'] = r; if (then) then(r); })
     .catch(function (er) { busy(b, false); if (er && er.session) return; if (D) D.err(esc(er.message || String(er))); else notify('e', "Couldn't save", er.message); }); }
 function next157(r, view) { var n = kNext(r, view); return n && n.ms ? ' Next: ' + n.ms.name : ''; }
-function act157(a, d, id, view, pre) { var x = k62M(d, id), no = d.pr.PR_No, nm = id === 'turn' ? 'Turnover to post-procurement' : x.name;
+function act157(a, d, id, view, pre) { if (a === 'back' && id === 'endorse' && (k62M(d, id).flag || {}).auto) id = 'snod'; var x = k62M(d, id), no = d.pr.PR_No, nm = id === 'turn' ? 'Turnover to post-procurement' : x.name;
   var w = document.querySelector('.kov'); if (w && w._dirty && w._dirty()) { notify('w', 'Save or close the window first', 'What you typed is not saved yet.'); return; }
   if (a === 'later') return dlg157(head157('Do later', d, nm) + '<p>' + esc(goTxt157(d, id)) + '</p>' + row157('Reason', why157(id === 'awardPosting' ? 'e.g. PhilGEPS is under maintenance' : 'e.g. Waiting for the supplier'), 'Optional') + '<p class="m157">It stays on your My Work, and the PR can’t be Completed until it is done.</p>',
     function (D, b) { put157(D, b, view, ['setLater', no, id, D.q('.why157').value], function (r) { return 'Set to Do later.' + next157(r, view); }, function () { kClose(); }); }, 'Do later');
-  if (a === 'na') return dlg157(head157('Not applicable', d, nm) + row157('Reason', why157('e.g. Software license, no delivery to schedule'), 'Required. It shows on the PR with your name and the date.') + '<p class="m157">The endorsement memos will ask for the delivery or service date themselves.</p>',
+  if (a === 'na') return dlg157(head157('Not applicable', d, nm) + row157('Reason', why157('e.g. Software license, no delivery to schedule'), 'Required. It shows on the PR with your name and the date.') + '<p class="m157">The endorsement memos become Not applicable too. Go back on this step opens both again.</p>',
     function (D, b) { var w = D.q('.why157').value.trim(); if (!w) return D.err('Type the reason first.'); put157(D, b, view, ['setNotApplicable', no, id, w], 'Marked as Not applicable.', function () { S.jr.showDone = true; kClose(); jrDress(view); }); }, 'Mark as Not applicable');
   if (a === 'back') { var R = d.r157 || {}, P = (R.print || {})[id], na = fs157(x) === 'na', pr = !!P && !na, rt = !!((d.tran || {})[id] || []).length, kind = '', us = ((R.used || {})[id] || []).map(function (k) { return k62M(d, k); }).filter(function (y) { return y.id && y.done && fs157(y) !== 'na'; });
     var ul = function () { var K = kind; return na ? '<li>It opens again as a normal step.</li><li>The reason it was skipped stays in History.</li>' : id === 'turn' ? '<li>The turnover goes back to ' + esc(d.pr.Processor || 'the processor') + ', to hand over again.</li><li>Post-procurement waits until it presses Receive again.</li><li>The old entry stays in History.</li>'
