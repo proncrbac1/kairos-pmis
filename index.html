@@ -23549,7 +23549,7 @@ body.incfull #appView .nw-footer{display:none}
   /* after Delete all records, every open page starts over */
   var F = null, again = function () { if (F !== 'x') { F = 'x'; ask({ tone: 'a', title: 'The records were deleted', msg: 'The admin cleared KAIROS for the official start. This page opens again now.', ok: 'OK' }); setTimeout(function () { location.reload(); }, 4000); } };
   window.kfbFresh = again;
-  start = (function (orig) { return function () { return orig.apply(this, arguments).then(function (x) { F = KFB.fresh(); return x; }); }; })(start);
+  var iv = setInterval(function () { if (S.token && KFB.state().v) { F = KFB.fresh(); clearInterval(iv); } }, 500);   // also after a page reload, when start() ran before this script
   window.kfbRemoteChange = (function (orig) { return function () { if (F !== null && F !== 'x' && KFB.fresh() !== F) return again(); if (orig) return orig.apply(this, arguments); }; })(window.kfbRemoteChange);
   var css = document.createElement('style'); css.textContent = '.sbx175{margin:10px 0 0}.sbx175>div{font-weight:bold;margin-bottom:4px}.sb175{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--k-line,currentColor);border-radius:6px;padding:7px 9px;margin-top:5px;cursor:pointer}.sb175 input{width:auto;margin:2px 0 0;flex:none}.sb175 span{min-width:0;overflow-wrap:anywhere}.sb175 b{display:block;font-weight:bold}.fr175{margin-top:14px}.fr175 summary{cursor:pointer}.fr175 .g2{margin-top:8px}.fr175 input[type=checkbox]{width:auto;margin-right:6px}'; document.head.appendChild(css);
 })();
