@@ -2886,19 +2886,7 @@ function getDashboard_(token) {
   var rows = reg.filter(function (r) { return r.PR_No && r.Status !== ST.CANC; }).map(function (r) {
     var tpl = templateOf_(r.Mode), m = by[r.PR_No] || {}, j = function (id) { return m[id] ? jsonOf_(m[id].Data) : {}; };
     var amt = '', sup = '', awd = '', conf = '';
-    if (r.Route === 'Unit') {
-      if (tpl === 'svp') {
-        var a = m.award ? j('award') : j('noa'), c = m.award ? {} : j('contract');
-        amt = a.amount; sup = a.supplierName; awd = a.prepared || c.prepared || '';
-        conf = (m.issue ? j('issue') : j('conform')).conformed || '';
-      } else if (tpl === 'da') {
-        var k = j('contract'); amt = k.amount; sup = k.supplierName; awd = k.prepared || ''; conf = k.conformed || j('conform').date || '';
-      } else if (tpl === 'dc' || tpl === 'lov') {
-        var n = j('noa'), ct = j('contract'); amt = n.amount; sup = n.supplierName; awd = n.prepared || ''; conf = ct.conformed || n.conformed || '';
-      } else if (tpl === 'dbm') {
-        var ap = j('apr'); amt = ap.amount; sup = ap.amount ? 'PS-DBM' : ''; awd = ap.prepared || ''; conf = j('order').ordered || '';
-      }
-    }
+    if (r.Route === 'Unit') { var pf = prFacts_(r, m, {}); amt = pf.amt; sup = tpl === 'dbm' && pf.sup ? 'PS-DBM' : pf.sup; awd = pf.awd; conf = pf.conf; }
     return { no: r.PR_No, rec: d10(r.Date_Received), off: r.Office, eu: r.End_User, mode: r.Mode, sub: r.SubMode, route: r.Route, st: r.Status,
              proc: r.Processor, next: r.Next_Step, sbac: r.Route === 'SBAC', since: r.Step_Since, wait: r.Waiting_For, abc: Number(r.ABC) || 0, part: r.Particulars,
              out: r.Outcome, ass: r.Assessed_At, rel: r.Released_At, hand: r.Handover_At, comp: r.Completed_At, made: r.Created_At, upd: r.Updated_At,
@@ -2923,25 +2911,39 @@ function authReport_(token) {
   if (!canReport_(u.roles)) throw new Error('Reports are for processors, the supervisor, the admin and the report preparer.');
   return u;
 }
+/* Contract term of a PO / JO whose window has no term box: the same words its paper prints. */
+function poTerm_(r, c, dl) {
+  if (!c.kind) return ''; if (dl) return String(dl); if (/^JO/.test(c.kind)) return 'As scheduled';
+  var f = null; try { f = rfqFormOf_(r.PR_No); } catch (e) {} return f && /day/i.test(f.delivery || '') ? String(f.delivery) : '30 working days';
+}
+/* Lease of Venue: the event date(s) typed in the Request for Quotation, as January 20-22, 2027. */
+function evTerm_(q) {
+  var p = function (v) { return /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); }, a = p(q.evfrom), b = p(q.evto) || a; if (!a) return '';
+  var M = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'], t = function (x) { return M[x[2] - 1] + ' ' + Number(x[3]); };
+  if (a[0] === b[0]) return t(a) + ', ' + a[1]; if (a[1] !== b[1]) return t(a) + ', ' + a[1] + ' - ' + t(b) + ', ' + b[1];
+  return t(a) + (a[2] === b[2] ? '-' + Number(b[3]) : ' - ' + t(b)) + ', ' + a[1];
+}
 /* Everything a report needs about one PR, read from rows already loaded (never per PR from the sheet). */
 function prFacts_(r, m, dk) {
-  var tpl = templateOf_(r.Mode), j = function (id) { return m[id] ? jsonOf_(m[id].Data) : {}; }, d10 = function (v) { return String(v || '').slice(0, 10); };
+  var tpl = templateOf_(r.Mode), j = function (id) { return m[id] ? jsonOf_(m[id].Data) : {}; }, d10 = function (v) { return String(v || '').slice(0, 10); }, iso = function (v) { v = d10(v); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
   var f = { tpl: tpl, amt: 0, sup: '', awd: '', conf: '', term: '', posted: '', subOpen: '', evalD: '', postQual: '', noa: '', ntp: '', snod: '', endorse: '', turned: '' };
   var pg = dk.PHILGEPS, rfq = dk.RFQ;
   if (tpl === 'svp') {
     var a = m.award ? j('award') : j('noa'), iss = m.issue ? j('issue') : j('conform');
     f.amt = a.amount; f.sup = a.supplierName; f.awd = a.prepared || j('contract').prepared || ''; f.conf = iss.conformed || ''; f.term = a.term || '';
-    f.posted = pg && pg.Applicable === 'Yes' ? pg.Date1 : 'n/a'; f.subOpen = j('quotes').date || ''; f.evalD = j('abstract').date || ''; f.postQual = j('eligibility').date || '';
+    f.posted = pg && pg.Applicable === 'Yes' ? pg.Date1 : j('rfqs').pgneed === 'Yes' ? iso(j('rfqs').posted) : 'n/a'; f.subOpen = j('quotes').date || ''; f.evalD = j('abstract').date || ''; f.postQual = j('eligibility').date || '';
     f.noa = iss.issued || (m.award ? '' : j('noa').issued) || ''; f.ntp = 'n/a';
   } else if (tpl === 'da') {
-    var k = j('contract'); f.amt = k.amount; f.sup = k.supplierName; f.awd = k.prepared || ''; f.conf = k.conformed || j('conform').date || ''; f.term = k.term || '';
-    f.posted = 'n/a'; f.subOpen = 'n/a'; f.evalD = 'n/a'; f.postQual = j('eligibility').date || ''; f.noa = 'n/a'; f.ntp = 'n/a';
+    var k = j('contract'); f.amt = k.amount; f.sup = k.supplierName; f.awd = k.prepared || ''; f.conf = j('issue').conformed || k.conformed || j('conform').date || ''; f.term = k.term || poTerm_(r, k, '');
+    f.posted = 'n/a'; f.subOpen = 'n/a'; f.evalD = 'n/a'; f.postQual = j('eligibility').date || (j('eligibility').eresult === 'Complied' ? j('eligibility').asof : '') || ''; f.noa = 'n/a'; f.ntp = 'n/a';
   } else if (tpl === 'dc' || tpl === 'lov') {
-    var n = j('noa'), ct = j('contract'); f.amt = n.amount; f.sup = n.supplierName; f.awd = n.prepared || ''; f.conf = ct.conformed || n.conformed || ''; f.term = ct.term || '';
-    f.posted = 'n/a'; f.subOpen = rfq ? (rfq.Date3 || '') : ''; f.evalD = tpl === 'lov' ? (j('abstract').date || '') : 'n/a'; f.postQual = j('twg').back || '';
-    f.noa = n.issued || ''; f.ntp = j('ntp').back || '';
+    var n = j('noa'), ct = j('contract'), lv = tpl === 'lov', q = j(lv ? 'rfql' : 'rfqd'), ev = j(lv ? 'lrev' : 'dcrev');
+    f.amt = ct.amount || n.amount; f.sup = ct.supplierName || n.supplierName; f.awd = n.prepared || ''; f.conf = j('issue').conformed || ct.conformed || (n.supplierName ? n.conformed : '') || '';
+    f.term = ct.term || (lv ? evTerm_(q) : '') || (ct.amount ? poTerm_(r, ct, q.delivery) : '');
+    f.posted = 'n/a'; f.subOpen = (rfq && rfq.Date3) || (lv ? (m.lrev ? iso(q.to) : '') : ev.received) || ''; f.evalD = lv ? (ev.absdate || j('abstract').date || '') : 'n/a'; f.postQual = j('twg').back || '';
+    f.noa = n.issued || ''; f.ntp = j('ntp').issued || j('ntp').back || '';
   } else if (tpl === 'dbm') {
-    var ap = j('apr'); f.amt = ap.amount; f.sup = ap.amount ? 'Procurement Service - DBM' : ''; f.awd = ap.prepared || ''; f.conf = j('order').ordered || '';
+    var ap = j('apr'); f.amt = ap.amount; f.sup = ap.amount ? 'Procurement Service - DBM' : ''; f.awd = ap.prepared || ''; f.conf = j('order').ordered || ''; f.term = 'n/a';
     ['posted', 'subOpen', 'evalD', 'postQual', 'noa', 'ntp'].forEach(function (x) { f[x] = 'n/a'; });
   }
   f.po = (m.award && m.award.Doc_No2) || (m.contract && m.contract.Doc_No) || (m.award && m.award.Doc_No) || (m.noa && m.noa.Doc_No) || (m.apr && m.apr.Doc_No) || '';
