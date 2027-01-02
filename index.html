@@ -3755,6 +3755,87 @@ function pfFacts_(L, only) {
   var lists = {}; ['svp', 'da', 'dc', 'lov', 'dbm'].forEach(function (t) { lists[t] = msListFor_({ Mode: { svp: 'SVP', da: 'DA', dc: 'DC', lov: 'Lease of Venue', dbm: 'PS-DBM' }[t] }).map(function (x) { return [x.id, x.name]; }); });
   return { prs: out, lists: lists, hol: Object.keys(pfHol_()), today: today };
 }
+/* v-myrep: My reports (saved report setups) on the Reports page. One sheet of its own (no PR_No column); made when the admin next opens KAIROS.
+   Only the setup is saved, never the figures. Rows are only marked Removed. */
+TAB.myrep = 'Saved_Reports';
+HEAD.myrep = ['Id', 'Name', 'Vis', 'Def', 'By', 'At', 'Removed'];
+var RB_COLS = ['no', 'rec', 'off', 'eu', 'desc', 'abc', 'mode', 'cls', 'fund', 'proc', 'st', 'step', 'days', 'sup', 'amt', 'sav', 'noa', 'conf', 'done'];
+var RB_PER = ['All dates', 'This month', 'Last month', 'This quarter', 'This year', 'From – to'];
+function rbSaved_() { return tab_(TAB.myrep) ? rows_(TAB.myrep).filter(function (x) { return x.Id && x.Removed !== 'Yes'; }) : []; }
+/* one row per Unit PR, as it stood on the date */
+function rbRows_(asOf) {
+  var L = pfLoad_(), out = [], day = function (v) { var m = /^\d{4}-\d{2}-\d{2}/.exec(String(v || '')); return m ? m[0] : ''; };
+  var on = function (d) { return !!d && d <= asOf; };
+  rowsRO_(TAB.reg).forEach(function (r) {
+    if (!r.PR_No || (r.Route && r.Route !== 'Unit')) return;
+    var E = L.ev[r.PR_No] || [], got = E.filter(function (e) { return e.Event === 'Received'; })[0], rec = day(r.Date_Received || r.Created_At);
+    if (got && day(got.At) && (!rec || day(got.At) < rec)) rec = day(got.At);
+    if (!on(rec)) return;
+    var ret = '', cancelled = '';
+    E.forEach(function (e) {
+      var d = day(e.At); if (!on(d)) return;
+      if (e.Event === 'Returned to end-user' || e.Event === 'Return acknowledged' || (e.Event === 'Assessed' && /\bRTS\b/.test(String(e.Detail)))) ret = ret || d;
+      else if (e.Event === 'Resubmitted') ret = '';
+    });
+    if (r.Status === ST.CANC) {   // a cancelled PR is still shown for the dates before it was cancelled
+      E.forEach(function (e) { if (/^Cancel|cancelled/i.test(String(e.Event))) cancelled = day(e.At); });
+      cancelled = cancelled || day(r.Updated_At);
+      if (!cancelled || cancelled <= asOf) return;
+    }
+    if (!ret && isRTS_(r.Status) && !E.some(function (e) { return e.Event === 'Returned to end-user' || e.Event === 'Return acknowledged'; }) && on(day(r.Assessed_At))) ret = day(r.Assessed_At);
+    var done = r.Status === ST.DONE ? day(r.Completed_At) : '', st = on(done) || (r.Status === ST.DONE && !done) ? 'Completed' : ret ? 'Returned' : 'Ongoing';
+    var tpl = templateOf_(r.Mode), f = prFacts_(r, L.ms[r.PR_No] || {}, L.dk[r.PR_No] || {});
+    var noa = day(f.noa), conf = day(f.conf), awd = day(f.awd) || noa || conf, award = awd ? on(awd) : st === 'Completed';
+    var step = on(day(r.Assessed_At)) ? 'Assessed and acknowledged' : 'PR received', last = '';
+    if (st === 'Returned') step = 'Returned to end-user';
+    else if (r.Status === ST.ACK || r.Status === ST.PROC || r.Status === ST.DONE) msState_(r).forEach(function (x) {
+      if (!x.done || (x.flag && x.flag.s === 'na')) return;
+      var d = ''; (PF_FIN[x.id] || []).some(function (k) { d = day(x.values[k]); return !!d; }); d = d || day(x.doneAt) || day(x.startedAt);
+      if (on(d) && d >= last) { last = d; step = x.name; }
+    });
+    var abc = Number(r.ABC) || 0, amt = award && f.amt ? f.amt : null;
+    out.push({ no: String(r.PR_No), rec: rec, off: String(r.Office || ''), eu: String(r.End_User || ''), desc: String(r.Particulars || ''), abc: abc,
+      mode: tpl && r.Mode ? MODE_NAME[r.Mode] || String(r.Mode) : '', cls: String(r.Class || ''), fund: String(r.Fund || ''), proc: String(r.Processor || ''), st: st, step: step,
+      days: pfWd_(rec, st === 'Completed' && done ? done : st === 'Returned' ? ret : asOf), sup: award ? f.sup : '', amt: amt,
+      sav: st === 'Completed' && amt != null ? Math.round((abc - amt) * 100) / 100 : null, noa: on(noa) ? noa : '', conf: on(conf) ? conf : '', done: on(done) ? done : '' });
+  });
+  return out;
+}
+function rbOut_(u, asOf) {
+  var today = today_(); asOf = /^\d{4}-\d{2}-\d{2}$/.test(String(asOf || '')) && asOf <= today ? String(asOf) : today;
+  return { today: today, asOf: asOf, me: u.name, admin: u.roles.indexOf('Admin') >= 0, ready: !!tab_(TAB.myrep), rows: rbRows_(asOf),
+    reps: rbSaved_().filter(function (x) { return x.Vis === 'Everyone' || x.By === u.name; }).map(function (x) {
+      var d = jsonOf_(x.Def); d.id = String(x.Id); d.name = String(x.Name); d.vis = x.Vis === 'Everyone' ? 'Everyone' : 'Only me'; d.by = String(x.By); return d; }) };
+}
+function getSavedReports(token, asOf) { return rbOut_(authReport_(token), asOf); }
+function rbMine_(u, id) {
+  var r = rbSaved_().filter(function (x) { return x.Id === id && (x.Vis === 'Everyone' || x.By === u.name); })[0];
+  if (!r) throw new Error('That report was not found. It may have been removed.');
+  if (r.By !== u.name && u.roles.indexOf('Admin') < 0) throw new Error('Only ' + r.By + ' or the Admin can change this report.');
+  return r;
+}
+function saveSavedReport(token, rec, asOf) {
+  var u = authReport_(token); rec = rec || {};
+  return withLock_(function () {
+    if (!tab_(TAB.myrep)) throw new Error('Saved reports are not ready yet. Ask the admin to open KAIROS once, then try again.');
+    var txt = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+    var name = txt(rec.name, 60), cols = RB_COLS.filter(function (k) { return (rec.cols || []).indexOf(k) >= 0; }), st = ['Ongoing', 'Completed', 'Returned'].filter(function (k) { return (rec.st || []).indexOf(k) >= 0; });
+    if (!name) throw new Error('Type a report name.'); if (!cols.length) throw new Error('Tick at least one column.'); if (!st.length) throw new Error('Tick at least one status.');
+    var id = txt(rec.id, 30), old = id ? rbMine_(u, id) : null, owner = old ? old.By : u.name, vis = rec.vis === 'Everyone' ? 'Everyone' : 'Only me';
+    if (rbSaved_().some(function (x) { return x.Id !== id && String(x.Name).toLowerCase() === name.toLowerCase() && (x.Vis === 'Everyone' || vis === 'Everyone' || x.By === owner); })) throw new Error('That name is already used. Choose another.');
+    var day = function (v) { return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; };
+    var def = { cols: cols, st: st, per: RB_PER.indexOf(rec.per) >= 0 ? rec.per : 'This year', from: day(txt(rec.from, 10)), to: day(txt(rec.to, 10)), off: txt(rec.off, 120), eu: txt(rec.eu, 120), mode: txt(rec.mode, 80),
+      grp: ['', 'off', 'eu', 'mode', 'st', 'proc', 'mon'].indexOf(rec.grp) >= 0 ? rec.grp : '', sort: cols.indexOf(rec.sort) >= 0 ? rec.sort : cols[0] };
+    var o = { Name: name, Vis: vis, Def: JSON.stringify(def), At: now_() };
+    if (old) putRow_(TAB.myrep, old._row, o);
+    else { id = 'R' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); o.Id = id; o.By = u.name; addRow_(TAB.myrep, o); }
+    var x = rbOut_(u, asOf); x.saved = id; return x;
+  });
+}
+function removeSavedReport(token, id, asOf) {
+  var u = authReport_(token);
+  return withLock_(function () { putRow_(TAB.myrep, rbMine_(u, String(id))._row, { Removed: 'Yes', At: now_() }); return rbOut_(u, asOf); });
+}
 function getPerformance(token, kind, period, who) {
   var u = auth_(token), P = pfPeriod_(period), C = CacheService.getScriptCache();
   if (kind === 'rp') who = pfAllow_(u, who, 'RP'); else if (kind === 'proc') who = pfAllow_(u, who, 'Processor'); else if (kind === 'post') who = pfAllow_(u, who, 'Post-procurement');
@@ -5195,7 +5276,7 @@ function kfbStartFresh(token, confirmText) {
 }
 
 
-    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
+    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getSavedReports:getSavedReports,saveSavedReport:saveSavedReport,removeSavedReport:removeSavedReport,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -19551,7 +19632,7 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
     $('kfbBrS').onclick = function () { var x = this; busy(x, true, 'Saving…'); call('kfbSetBridge', S.token, $('kfbBr').value).then(function () { busy(x, false); notify('s', 'Saved', 'The backup tool address is set.'); call('kfbDataInfo', S.token).then(function (i2) { paint(d, i2); }); }).catch(function (e) { busy(x, false); notify('e', "Couldn't save", e.message); }); };
   }
   /* v134: the save trail, in plain words */
-  var TABN = { Users: 'users', Counters: 'numbering', Suppliers: 'Supplier Directory', Master_Data: 'offices, classes and modes', Checklists: 'checklists', Findings: 'findings', App_Settings: 'funds, terms, holidays and contacts', Signatories: 'signatories', Mode_Steps: 'milestones', Settings_Log: '', Report_Progress: 'report entries', _props: 'settings', _work: '', _headers: 'columns', PR_Events: '' };
+  var TABN = { Users: 'users', Counters: 'numbering', Suppliers: 'Supplier Directory', Master_Data: 'offices, classes and modes', Checklists: 'checklists', Findings: 'findings', App_Settings: 'funds, terms, holidays and contacts', Signatories: 'signatories', Mode_Steps: 'milestones', Settings_Log: '', Report_Progress: 'report entries', _props: 'settings', _work: '', _headers: 'columns', PR_Events: '', Saved_Reports: 'saved reports' };
   function what(ks) { var prs = [], oth = []; ks.forEach(function (k) { if (k.indexOf('p:') === 0) prs.push(k.slice(2)); else { var n = TABN[k.slice(2)]; if (n == null) n = k.slice(2).replace(/_/g, ' '); if (n && oth.indexOf(n) < 0) oth.push(n); } });
     var p = prs.length > 4 ? prs.length + ' PRs' : prs.length ? (prs.length > 1 ? 'PRs ' : 'PR ') + prs.join(', ') : ''; var s = [p].concat(oth).filter(String).join(' · '); return s.charAt(0).toUpperCase() + s.slice(1); }
   function trail() {
@@ -22470,5 +22551,286 @@ body.calfull #appView .nw-footer{display:none}
 .mw dt{font-size:11px}.mw-next small{font-size:10px}
 #appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
 </style><!--/textsize-->
+<style id="myrepcss">
+/* ============ My reports ============ */
+#repView.mrpmine .detail{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+#repView.mrpmine #repTop,#repView.mrpmine #repFoot{flex:none;display:block}
+#repView.mrpmine #repBody{flex:1;min-height:0;overflow:hidden!important;padding:0;display:flex;flex-direction:column}
+.mrpx,.mrpx *{font-family:Verdana,'DejaVu Sans',Geneva,sans-serif;box-sizing:border-box;min-width:0}
+.mrpx{font-size:11px;line-height:1.35;color:var(--ink)}
+.mrpx button,.mrpx select,.mrpx input{font-size:11px;color:var(--ink)}
+.mrpx .btn{height:26px;min-height:0;padding:0 11px;white-space:nowrap}.mrpx .btn.primary{color:var(--on-accent)}
+.mrpx select,.mrpx input[type=date],.mrpx input[type=text]{height:26px;min-height:0;border:1px solid var(--btn-line);border-radius:6px;background:var(--card);padding:0 6px;margin:0;width:auto}
+.mrpx .sp{flex:1}
+.mrpx.mrpbar,.mrpx .mrpbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
+.mrpwrap{flex:1;min-height:0;display:flex;flex-direction:column}
+.mrpx.mrpwrap .mrpbar{padding:8px 10px;border-bottom:1px solid var(--line);width:auto}
+.mrpx [data-mrp="rep"]{min-width:220px;max-width:100%;font-weight:700}
+.mrpx label{display:flex;gap:6px;align-items:center;margin:0;white-space:nowrap;color:var(--muted);font-weight:400}
+.mrpx .mrpseg{display:flex;border:1px solid var(--btn-line);border-radius:6px;overflow:hidden}
+.mrpx .mrpseg button{height:24px;border:0;border-right:1px solid var(--line);border-radius:0;background:none;padding:0 10px;cursor:pointer}.mrpx .mrpseg button:last-child{border:0}.mrpx .mrpseg button.on{background:var(--accent);color:var(--on-accent)}
+.mrpsum{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--muted);padding:6px 10px;border-bottom:1px solid var(--line)}.mrpsum b{color:var(--ink)}
+.mrptw{flex:1;min-height:0;overflow:auto}
+.mrptw table{width:100%;border-collapse:separate;border-spacing:0;margin:0}
+.mrpx .mrptw th,.mrpx .mrptw td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;height:26px;font-size:11px;line-height:1.35}
+.mrpx .mrptw th{position:sticky;top:0;z-index:1;background:var(--card);font-size:10px;font-weight:400;color:var(--muted);cursor:pointer;text-transform:none;letter-spacing:0}
+.mrpx .mrptw td.desc{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.mrpx .mrptw .n{text-align:right;font-variant-numeric:tabular-nums}
+.mrptw tbody tr[data-mrp]{cursor:pointer}.mrptw tbody tr[data-mrp]:hover td{background:var(--hover)}
+.mrpx .mrptw tr.grp td{background:var(--accent-soft);font-weight:700;color:var(--accent-dark)}.mrptw tr.grp span{font-weight:400;color:var(--muted);margin-left:8px}
+.mrpx .mrptw tfoot td{position:sticky;bottom:0;background:var(--card);font-weight:700;border-top:1px solid var(--line)}
+.mrpx .g{color:var(--good)}.mrpx .a{color:var(--warn)}.mrpx .r{color:var(--bad)}
+.mrpfoot{display:flex;gap:10px;align-items:center;width:100%;color:var(--muted)}.mrpfoot span{flex:1}
+#mrpveil{position:fixed;inset:0;z-index:300;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:10px}
+.mrpdlg{width:470px;max-width:100%;height:520px;max-height:100%;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.mrpdh{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px;font-weight:700}.mrpx .mrpdh button{border:0;background:none;font-size:16px;cursor:pointer}
+.mrptabs{display:flex;border-bottom:1px solid var(--line);padding:0 6px}.mrpx .mrptabs button{border:0;background:none;padding:8px 10px;color:var(--muted);border-bottom:2px solid transparent;border-radius:0;cursor:pointer}.mrpx .mrptabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+.mrpdb{flex:1;min-height:0;overflow:auto;padding:8px 12px}
+.mrpx .mrpdb h3{margin:8px 0 4px;font-size:10px;font-weight:400;color:var(--muted)}.mrpx .mrpdb h3:first-child{margin-top:0}
+.mrpck{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}
+.mrpx .mrpck label{min-height:21px;cursor:pointer;color:var(--ink)}.mrpx .mrpck input{width:13px;height:13px;min-height:0;margin:0;accent-color:var(--accent)}
+.mrptwo{display:grid;grid-template-columns:1fr 1fr;gap:8px}.mrpx .mrptwo label{flex-direction:column;white-space:normal;align-items:stretch;gap:2px;font-size:10px}.mrpx .mrptwo label>*{width:100%}.mrptwo .wide{grid-column:1/-1}
+.mrphint{color:var(--muted);font-size:10px;margin:8px 0 0}
+.mrpdf{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--line)}
+@media(max-width:760px){
+ .mrpx select,.mrpx input[type=date],.mrpx input[type=text],.mrpx .btn{height:36px;font-size:16px}
+ .mrpx [data-mrp="rep"]{width:100%;min-width:0}.mrpx label{flex:1 1 100%}.mrpx label input{flex:1}.mrpx .sp{display:none}
+ .mrpx .mrpseg{width:100%}.mrpx .mrpseg button{flex:1;height:32px;padding:0 4px}
+ .mrptw{max-height:60vh}.mrpx .mrptw td.desc{max-width:180px}.mrptwo{grid-template-columns:1fr}.mrpdlg{height:100%}.mrpdf .sp{display:block}
+}
+</style>
+<script>
+/* My reports: a 4th card on the Reports page. The three official reports are untouched. */
+(function () {
+  var C = { no: ['PR no.', 'PR'], rec: ['Date received', 'PR', 'd'], off: ['Office', 'PR'], eu: ['End-user', 'PR'], desc: ['Item description', 'PR'], abc: ['ABC', 'PR', 'm'], mode: ['Mode', 'PR'], cls: ['Expense class', 'PR'], fund: ['Source of funds', 'PR'], proc: ['Processor', 'PR'],
+    st: ['Status', 'Progress'], step: ['Last step done', 'Progress'], days: ['Working days', 'Progress', 'i'],
+    sup: ['Supplier', 'Award and savings'], amt: ['Awarded amount', 'Award and savings', 'm'], sav: ['Savings', 'Award and savings', 'm'], noa: ['NOA date', 'Award and savings', 'd'], conf: ['Conforme date', 'Award and savings', 'd'], done: ['Completed date', 'Award and savings', 'd'] };
+  var PER = ['All dates', 'This month', 'Last month', 'This quarter', 'This year', 'From – to'], STS = ['Ongoing', 'Completed', 'Returned'];
+  var GRP = { '': 'No grouping', off: 'Office', eu: 'End-user', mode: 'Mode', st: 'Status', proc: 'Processor', mon: 'Month received' };
+  var blank = function () { return { id: '', name: '', cols: ['no', 'rec', 'off', 'eu', 'desc', 'abc', 'st'], per: 'This year', from: '', to: '', st: STS.slice(), off: '', eu: '', mode: '', grp: '', sort: 'rec', vis: 'Only me' }; };
+  var make = function (o) { var b = blank(); for (var k in o) b[k] = o[k]; b.starter = true; b.vis = 'Everyone'; return b; };
+  var STARTERS = [make({ id: 's1', name: 'PRs submitted by end-user', cols: ['no', 'rec', 'desc', 'abc', 'st', 'step', 'sav'], grp: 'eu' }),
+    make({ id: 's2', name: 'Savings on completed PRs', cols: ['no', 'off', 'eu', 'desc', 'abc', 'amt', 'sav', 'done'], st: ['Completed'], per: 'This quarter', sort: 'sav' }),
+    make({ id: 's3', name: 'Ongoing PRs and their age', cols: ['no', 'rec', 'eu', 'desc', 'abc', 'step', 'days', 'proc'], st: ['Ongoing'], per: 'All dates', sort: 'days' })];
+  var R = { cur: '', asof: '', quick: '', q: '', sort: null, data: null, err: '', seq: 0 }, D = null, E = null, tab = 0, E0 = '';
+  var prs = function (n) { return n + (n === 1 ? ' PR' : ' PRs'); };
+  var money = function (v) { return v == null ? '—' : peso(v); };
+  var us = function (v) { return v ? v.slice(5, 7) + '/' + v.slice(8, 10) + '/' + v.slice(0, 4) : '—'; };
+  var show = function (k, v) { return C[k][2] === 'm' ? money(v) : C[k][2] === 'd' ? us(v) : v === '' || v == null ? '—' : String(v); };
+  var num = function (k) { return C[k][2] === 'm' || C[k][2] === 'i' ? 'n' : ''; };
+  var tot = function (l, k) { return l.reduce(function (s, p) { return s + (p[k] || 0); }, 0); };
+  var MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var list = function () { return R.data.reps.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).concat(STARTERS); };
+  var current = function () { var L = list(); return L.filter(function (x) { return x.id === R.cur; })[0] || L[0]; };
+  var mine = function (r) { return !r.starter && (r.by === R.data.me || R.data.admin); };
+  function range(r) {
+    var a = R.data.asOf, y = +a.slice(0, 4), m = +a.slice(5, 7) - 1, q = m - m % 3, f = function (Y, M, Dd) { return new Date(Date.UTC(Y, M, Dd)).toISOString().slice(0, 10); };
+    return { 'All dates': ['0000', a], 'This month': [f(y, m, 1), a], 'Last month': [f(y, m - 1, 1), f(y, m, 0)], 'This quarter': [f(y, q, 1), a], 'This year': [f(y, 0, 1), a], 'From – to': [r.from || '0000', r.to || a] }[r.per] || [f(y, 0, 1), a];
+  }
+  function run() {
+    var r = current(), ab = range(r), a = ab[0], b = ab[1], q = R.q.trim().toLowerCase();
+    var base = R.data.rows.filter(function (p) { return p.rec >= a && p.rec <= b && (!r.off || p.off === r.off) && (!r.eu || p.eu === r.eu) && (!r.mode || p.mode === r.mode) && r.st.indexOf(p.st) >= 0; });
+    var rows = base.filter(function (p) { return (!R.quick || p.st === R.quick) && (!q || r.cols.some(function (k) { return show(k, p[k]).toLowerCase().indexOf(q) >= 0; })); });
+    var s = R.sort || [r.sort, ['rec', 'no', 'off', 'eu'].indexOf(r.sort) >= 0 ? 1 : -1], sk = s[0], dir = s[1];
+    rows.sort(function (x, y) { var u = x[sk] == null ? -1 : x[sk], v = y[sk] == null ? -1 : y[sk]; return (u > v ? 1 : u < v ? -1 : x.no > y.no ? 1 : x.no < y.no ? -1 : 0) * dir; });
+    var key = function (p) { return r.grp === 'mon' ? p.rec.slice(0, 7) : p[r.grp] || '(blank)'; }, groups;
+    if (!r.grp) groups = [{ k: null, rows: rows }];
+    else { var by = {}; rows.forEach(function (p) { (by[key(p)] = by[key(p)] || []).push(p); }); groups = Object.keys(by).sort().map(function (k) { return { k: r.grp === 'mon' ? MN[+k.slice(5) - 1] + ' ' + k.slice(0, 4) : k, rows: by[k] }; }); }
+    var done = rows.filter(function (p) { return p.st === 'Completed'; });
+    return { r: r, base: base, rows: rows, groups: groups, done: done, abc: tot(rows, 'abc'), amt: tot(rows, 'amt'), sav: tot(done, 'sav'), a: a, b: b, sk: sk, dir: dir };
+  }
+  function sub() { return 'As of ' + us(R.data.asOf) + ' · Received: ' + (D.r.per === 'All dates' ? 'all dates' : us(D.a) + ' to ' + us(D.b)) + (D.r.off ? ' · ' + D.r.off : '') + (D.r.eu ? ' · ' + D.r.eu : '') + (D.r.mode ? ' · ' + D.r.mode : '') + (R.quick ? ' · ' + R.quick + ' only' : ''); }
+  function summary() { return prs(D.rows.length) + ' · ABC ₱' + peso(D.abc) + (D.r.cols.indexOf('amt') >= 0 ? ' · Awarded ₱' + peso(D.amt) : '') + ' · Savings ₱' + peso(D.sav) + ' on ' + D.done.length + ' completed'; }
+  /* ---------- the page ---------- */
+  var view = function () { return $('repView'); };
+  function fit() {
+    var v = view(), box = v && v.querySelector('section.detail'); if (!box || !v.classList.contains('mrpmine') || innerWidth <= 760) { if (box) box.style.height = ''; return; }
+    var foot = [].filter.call(document.querySelectorAll('footer'), function (f) { return f.offsetParent; }).pop(), low = foot ? foot.offsetHeight : 24;
+    box.style.height = Math.max(320, innerHeight - box.getBoundingClientRect().top - low - 8) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  function card() {
+    var host = $('repCards'), b = document.createElement('button'); b.type = 'button'; b.className = 'rcard'; b.dataset.r = 'my';
+    if (S.rp.kind === 'my') b.setAttribute('aria-current', 'true');
+    b.innerHTML = '<span class="f">Saved</span><b>My reports</b><span class="s" id="rcs_my">' + (R.data ? list().length + ' saved' : '') + '</span>';
+    b.onclick = function () { leaveOk().then(function (y) { if (y) { S.rp.kind = 'my'; S.rp.data = null; S.msDirty = null; loadRep(); } }); };
+    host.insertBefore(b, host.lastElementChild && host.lastElementChild.tagName === 'DIV' ? host.lastElementChild : null);
+  }
+  loadRep = (function (orig) { return function () {
+    var my = S.rp.kind === 'my'; view().classList.toggle('mrpmine', my);
+    if (!my) { var s = view().querySelector('section.detail'); s.style.height = ''; var r = orig.apply(this, arguments); card(); return r; }
+    S.rp.kind = 'ec'; var keep = fetchRep; fetchRep = function () {}; try { orig(); } finally { fetchRep = keep; S.rp.kind = 'my'; }   // same cards as the official reports
+    [].forEach.call($('repCards').querySelectorAll('.rcard'), function (b) { b.removeAttribute('aria-current'); }); card();
+    $('repTop').innerHTML = ''; $('repBody').oninput = null; $('repBody').innerHTML = '<div class="dt-empty">Loading your reports…</div>'; $('repFoot').innerHTML = ''; load();
+  }; })(loadRep);
+  drawRep = (function (orig) { return function () { if (S.rp.kind !== 'my') return orig.apply(this, arguments); }; })(drawRep);   // an official report still loading must not draw over this one
+  function load() {
+    var n = ++R.seq;
+    call('getSavedReports', S.token, R.asof).then(function (d) { if (n !== R.seq || S.rp.kind !== 'my') return; R.data = d; draw(); })
+      .catch(function (e) { if (n === R.seq && S.rp.kind === 'my') $('repBody').innerHTML = '<div class="dt-empty err-text">' + esc(e.message) + '</div>'; });
+  }
+  function draw() {
+    if (S.rp.kind !== 'my' || !R.data) return;
+    var r = current(); R.cur = r.id;
+    var opts = function (l) { return l.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === R.cur ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join(''); };
+    var saved = list().filter(function (x) { return !x.starter; });
+    $('repTop').innerHTML = '<div class="mrpx mrpbar"><select data-mrp="rep" aria-label="Saved report">' + (saved.length ? '<optgroup label="Saved">' + opts(saved) + '</optgroup>' : '') + '<optgroup label="Starters">' + opts(STARTERS) + '</optgroup></select>' +
+      '<button type="button" class="btn" data-mrp="new">+ New report</button><button type="button" class="btn" data-mrp="edit">' + (mine(r) ? 'Edit' : 'Copy and edit') + '</button><span class="sp"></span><label>As of <input type="date" data-mrp="asof" max="' + R.data.today + '" value="' + R.data.asOf + '"></label>' +
+      '<button type="button" class="btn" data-mrp="xls">Download Excel</button><button type="button" class="btn primary" data-mrp="pv">Print preview</button></div>';
+    $('repBody').innerHTML = '<div class="mrpx mrpwrap"><div class="mrpbar"><div class="mrpseg"></div><span class="sp"></span><input type="text" data-mrp="q" placeholder="Search in this report" aria-label="Search in this report" value="' + esc(R.q) + '"></div><div class="mrpsum"></div><div class="mrptw"></div></div>';
+    $('repFoot').innerHTML = '<div class="mrpx mrpfoot"><span></span><button type="button" class="btn" data-mrp="how">How "As of" works</button></div>';
+    $('rcs_my').textContent = list().length + ' saved';
+    rows(); fit();
+  }
+  function rows() {
+    D = run(); var r = D.r, body = $('repBody');
+    body.querySelector('.mrpseg').innerHTML = [''].concat(STS).map(function (s) { return '<button type="button" data-mrp="quick" data-v="' + s + '" class="' + (R.quick === s ? 'on' : '') + '">' + (s || 'All') + ' ' + (s ? D.base.filter(function (p) { return p.st === s; }).length : D.base.length) + '</button>'; }).join('');
+    body.querySelector('.mrpsum').innerHTML = '<span><b>' + D.rows.length + '</b> PR' + (D.rows.length === 1 ? '' : 's') + '</span><span>ABC <b>₱' + peso(D.abc) + '</b></span>' + (r.cols.indexOf('amt') >= 0 ? '<span>Awarded <b>₱' + peso(D.amt) + '</b></span>' : '') + '<span>Savings <b class="g">₱' + peso(D.sav) + '</b> on ' + D.done.length + ' completed</span>';
+    var td = function (p, k) { return '<td class="' + num(k) + (k === 'desc' ? ' desc' : '') + (k === 'st' ? ' ' + { Completed: 'g', Ongoing: 'a', Returned: 'r' }[p.st] : '') + '"' + (k === 'desc' ? ' title="' + esc(p.desc) + '"' : '') + '>' + esc(show(k, p[k])) + '</td>'; };
+    var foot = r.cols.map(function (k, i) { return '<td class="' + num(k) + '">' + (i === 0 ? 'Total' : k === 'abc' || k === 'amt' || k === 'sav' ? peso(tot(D.rows, k)) : '') + '</td>'; }).join('');
+    body.querySelector('.mrptw').innerHTML = D.rows.length ? '<table><thead><tr>' + r.cols.map(function (k) { return '<th class="' + num(k) + '" data-mrp="sort" data-v="' + k + '">' + C[k][0] + (D.sk === k ? (D.dir > 0 ? ' ▲' : ' ▼') : '') + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      D.groups.map(function (g) { return (g.k != null ? '<tr class="grp"><td colspan="' + r.cols.length + '">' + esc(g.k) + '<span>' + prs(g.rows.length) + ' · ABC ₱' + peso(tot(g.rows, 'abc')) + (tot(g.rows, 'sav') ? ' · savings ₱' + peso(tot(g.rows, 'sav')) : '') + '</span></td></tr>' : '') +
+        g.rows.map(function (p) { return '<tr data-mrp="pr" data-v="' + esc(p.no) + '">' + r.cols.map(function (k) { return td(p, k); }).join('') + '</tr>'; }).join(''); }).join('') + '</tbody><tfoot><tr>' + foot + '</tr></tfoot></table>'
+      : '<div class="dt-empty">No PRs match this report on that date.</div>';
+    $('repFoot').querySelector('span').textContent = sub() + ' · ' + (r.starter ? 'Starter report, seen by everyone who can open Reports' : r.vis === 'Everyone' ? 'Shared with everyone who can open Reports · by ' + r.by : r.by === R.data.me ? 'Only you see this report' : 'by ' + r.by);
+  }
+  function openPR(no) {
+    if (window.openAnyPR) openAnyPR(no); else if (window.kOpenRec && (S.user.roles || []).indexOf('Processor') >= 0) { S.kOpenNext = 1; setView('assess'); S.kOpenNext = 0; kOpenRec(no); } else { setView('num'); if (window.loadPR) loadPR(no); }
+  }
+  /* ---------- New / Edit window ---------- */
+  function opt(l, v) { return l.map(function (o) { var k = o[0], t = o[1]; return '<option value="' + esc(k) + '"' + (k === v ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join(''); }
+  var same = function (l) { return l.map(function (x) { return [x, x]; }); };
+  var sel = function (id, label, l) { return '<label>' + label + '<select data-f="' + id + '">' + opt(l, E[id]) + '</select></label>'; };
+  var ck = function (f, v, t) { return '<label><input type="checkbox" data-ck="' + f + '" value="' + v + '"' + (E[f].indexOf(v) >= 0 ? ' checked' : '') + '>' + t + '</label>'; };
+  function uniq(k, filter) { var s = {}; R.data.rows.forEach(function (p) { if (p[k] && (!filter || filter(p))) s[p[k]] = 1; }); if (E[k]) s[E[k]] = 1; return Object.keys(s).sort(); }
+  function veil(html, label) {
+    var v = $('mrpveil'); if (!v) { v = document.createElement('div'); v.id = 'mrpveil'; v.className = 'mrpx'; document.body.appendChild(v); v.addEventListener('click', onDlg); v.addEventListener('input', onField); }
+    v.innerHTML = '<div class="mrpdlg" role="dialog" aria-modal="true" aria-label="' + label + '">' + html + '</div>';
+  }
+  var closeDlg = function () { var v = $('mrpveil'); if (v) v.remove(); E = null; };
+  var head = function (t) { return '<div class="mrpdh"><span>' + t + '</span><button type="button" data-a="x" aria-label="Close">×</button></div>'; };
+  function dlg() {
+    var old = $('mrpveil') && $('mrpveil').querySelector('.mrpdb'), top = old && old.dataset.tab == tab ? old.scrollTop : 0, body;
+    if (tab === 0) { var groups = []; Object.keys(C).forEach(function (k) { if (groups.indexOf(C[k][1]) < 0) groups.push(C[k][1]); });
+      body = groups.map(function (g) { return '<h3>' + g + '</h3><div class="mrpck">' + Object.keys(C).filter(function (k) { return C[k][1] === g; }).map(function (k) { return ck('cols', k, C[k][0]); }).join('') + '</div>'; }).join(''); }
+    else if (tab === 1) body = '<div class="mrptwo">' + sel('per', 'Date received', same(PER)) + '<span></span>' + (E.per === 'From – to' ? '<label>From<input type="date" data-f="from" value="' + esc(E.from) + '"></label><label>To<input type="date" data-f="to" value="' + esc(E.to) + '"></label>' : '') +
+        sel('off', 'Office', [['', 'All offices']].concat(same(uniq('off')))) + sel('eu', 'End-user', [['', 'All end-users']].concat(same(uniq('eu', function (p) { return !E.off || p.off === E.off; })))) + sel('mode', 'Mode', [['', 'All modes']].concat(same(uniq('mode')))) + '</div><h3>Status</h3><div class="mrpck">' + STS.map(function (s) { return ck('st', s, s); }).join('') + '</div><p class="mrphint">"This month" and the like follow the As of date, so the same report rolls forward by itself.</p>';
+    else body = '<div class="mrptwo"><label class="wide">Report name<input type="text" data-f="name" maxlength="60" value="' + esc(E.name) + '" placeholder="e.g. Monthly PRs of one office"></label>' + sel('grp', 'Group by', Object.keys(GRP).map(function (k) { return [k, GRP[k]]; })) + sel('sort', 'Sort by', E.cols.map(function (k) { return [k, C[k][0]]; })) + sel('vis', 'Who can see it', [['Only me', 'Only me'], ['Everyone', 'Everyone who can open Reports']]) + '</div><p class="mrphint">Only the setup is saved, not the figures. Each run reads the latest records.</p>';
+    veil(head(E.id ? 'Edit report' : 'New report') + '<div class="mrptabs">' + ['1 · Columns', '2 · Filters', '3 · Save'].map(function (t, i) { return '<button type="button" data-t="' + i + '" class="' + (i === tab ? 'on' : '') + '">' + t + '</button>'; }).join('') + '</div><div class="mrpdb" data-tab="' + tab + '">' + body + '</div><div class="mrpdf">' +
+      (E.id ? '<button type="button" class="btn" data-a="del">Delete</button>' : '') + '<span class="sp"></span>' + (tab ? '<button type="button" class="btn" data-a="back">Back</button>' : '') + (tab < 2 ? '<button type="button" class="btn primary" data-a="next">Next</button>' : '<button type="button" class="btn primary" data-a="save">Save report</button>') + '</div>', 'Report setup');
+    $('mrpveil').querySelector('.mrpdb').scrollTop = top;
+  }
+  function edit(isNew) {
+    var r = current(); E = isNew ? blank() : JSON.parse(JSON.stringify(r));
+    if (!isNew && !mine(r)) { E.id = ''; E.name = (r.name + ' (copy)').slice(0, 60); E.vis = 'Only me'; }
+    delete E.starter; delete E.by; tab = 0; E0 = JSON.stringify(E); dlg();
+  }
+  function onField(e) {
+    if (!E) return; var t = e.target;
+    if (t.dataset.ck) { var a = E[t.dataset.ck], i = a.indexOf(t.value); if (t.checked && i < 0) a.push(t.value); if (!t.checked && i >= 0) a.splice(i, 1); if (t.dataset.ck === 'cols') a.sort(function (x, y) { return Object.keys(C).indexOf(x) - Object.keys(C).indexOf(y); }); }
+    else if (t.dataset.f) { E[t.dataset.f] = t.value; if (t.dataset.f === 'off') E.eu = ''; if (t.dataset.f === 'off' || t.dataset.f === 'per') dlg(); }
+  }
+  function askClose() { if (!E || JSON.stringify(E) === E0) return closeDlg(); ask({ tone: 'a', icon: 'warn', title: 'Close without saving this report?', ok: 'Close without saving' }).then(function (y) { if (y) closeDlg(); }); }
+  var busy = false;
+  function send(fn, arg, done) {
+    if (busy) return; busy = true;
+    call(fn, S.token, arg, R.asof).then(function (d) { busy = false; R.data = d; closeDlg(); done(d); }).catch(function (e) { busy = false; notify('w', "Couldn't save", e.message); });
+  }
+  function onDlg(e) {
+    var b = e.target.closest('button'); if (!b) return; var a = b.dataset.a;
+    if (b.dataset.t) { tab = +b.dataset.t; dlg(); }
+    else if (a === 'x') askClose();
+    else if (a === 'next') { tab++; dlg(); } else if (a === 'back') { tab--; dlg(); }
+    else if (a === 'del') ask({ tone: 'r', icon: 'warn', title: 'Delete the report "' + E.name + '"?', note: 'Only the report setup is removed. No PR is touched.', ok: 'Delete' }).then(function (y) { if (y) send('removeSavedReport', E.id, function () { R.cur = ''; R.sort = null; draw(); notify('s', 'Report deleted', ''); }); });
+    else if (a === 'save') {
+      var miss = [!E.cols.length && 'at least one column', !E.st.length && 'a status', !E.name.trim() && 'a report name'].filter(Boolean);
+      if (miss.length) return notify('w', 'Still needed', miss.join(', ') + '.');
+      if (E.cols.indexOf(E.sort) < 0) E.sort = E.cols[0];
+      var name = E.name.trim(); send('saveSavedReport', E, function (d) { R.cur = d.saved; R.sort = null; R.quick = ''; R.q = ''; draw(); notify('s', 'Saved "' + name + '"', ''); });
+    }
+  }
+  function how() {
+    veil(head('How "As of" works') + '<div class="mrpdb"><h3>Shown as it stood on that date</h3>Which PRs had been received, their status and last step, the working days counted, and the award amount, savings and dates already recorded by then.<h3>Shown as it is today</h3>Office, end-user, item description, ABC and other details typed on the PR. If one was corrected later, the correction shows.<h3>To keep an exact copy</h3>Download the Excel or PDF on the day you report it.<h3>Savings</h3>ABC less the awarded amount, counted for completed PRs only.<h3>Which PRs</h3>PRs handled by the Procurement Unit, the same as the three official reports. PRs sent to SBAC and petty cash are not listed.</div>', 'How As of works');
+  }
+  /* ---------- the page's buttons ---------- */
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest('#repView .mrpx [data-mrp]'); if (!t || !R.data || S.rp.kind !== 'my') return; var a = t.dataset.mrp, v = t.dataset.v;
+    if (a === 'new') { E = null; edit(true); } else if (a === 'edit') edit(false); else if (a === 'how') how();
+    else if (a === 'xls') k60Download(xlsx(), fname('xlsx')); else if (a === 'pv') preview();
+    else if (a === 'quick') { R.quick = v; rows(); } else if (a === 'sort') { R.sort = [v, D.sk === v ? -D.dir : 1]; rows(); } else if (a === 'pr') openPR(v);
+  });
+  document.addEventListener('change', function (e) {
+    var t = e.target.closest('#repView .mrpx [data-mrp]'); if (!t || !R.data) return;
+    if (t.dataset.mrp === 'rep') { R.cur = t.value; R.quick = ''; R.q = ''; R.sort = null; draw(); }
+    else if (t.dataset.mrp === 'asof') { R.asof = t.value && t.value < R.data.today ? t.value : ''; load(); }
+  });
+  document.addEventListener('input', function (e) { var t = e.target.closest('#repView .mrpx [data-mrp="q"]'); if (t && R.data) { R.q = t.value; rows(); } });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && $('mrpveil') && !document.querySelector('.kd-ov')) { e.stopImmediatePropagation(); askClose(); } }, true);
+  /* a switch of screen closes the window */
+  setView = (function (orig) { return function (v) { if (v !== 'rep') { closeDlg(); } return orig.apply(this, arguments); }; })(setView);
+  /* ---------- Excel, print preview ---------- */
+  function fname(ext) { return D.r.name.replace(/[^\w ()-]+/g, ' ').trim() + ' as of ' + R.data.asOf + '.' + ext; }
+  var raw = function (p, k) { return C[k][2] === 'm' || C[k][2] === 'i' ? (p[k] == null ? '' : p[k]) : p[k] ? show(k, p[k]) : ''; };
+  var totals = function () { return D.r.cols.map(function (k, i) { return i === 0 ? 'TOTAL' : k === 'abc' || k === 'amt' || k === 'sav' ? Math.round(tot(D.rows, k) * 100) / 100 : ''; }); };
+  function xlsx() {
+    var X = function (s) { return String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+    var col = function (j) { return (j > 25 ? String.fromCharCode(64 + Math.floor(j / 26)) : '') + String.fromCharCode(65 + j % 26); };
+    var data = [[D.r.name], [sub()], [], D.r.cols.map(function (k) { return C[k][0]; })], bold = { 1: 1, 4: 1 };
+    D.groups.forEach(function (g) { if (g.k != null) { data.push([g.k]); bold[data.length] = 1; } g.rows.forEach(function (p) { data.push(D.r.cols.map(function (k) { return raw(p, k); })); }); });
+    data.push(totals()); bold[data.length] = 1;
+    var sheet = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>' + D.r.cols.map(function (k, i) { return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (k === 'desc' ? 44 : k === 'step' ? 40 : k === 'sup' ? 32 : 17) + '" customWidth="1"/>'; }).join('') + '</cols><sheetData>' +
+      data.map(function (row, i) { var b = bold[i + 1]; return '<row r="' + (i + 1) + '">' + row.map(function (v, j) { var ref = col(j) + (i + 1); if (typeof v === 'number') return '<c r="' + ref + '" s="' + (C[D.r.cols[j]][2] === 'i' ? (b ? 1 : 0) : b ? 3 : 2) + '"><v>' + v + '</v></c>'; return '<c r="' + ref + '" t="inlineStr" s="' + (b ? 1 : 0) + '"><is><t xml:space="preserve">' + X(v) + '</t></is></c>'; }).join('') + '</row>'; }).join('') + '</sheetData></worksheet>';
+    var ct = 'application/vnd.openxmlformats-officedocument.spreadsheetml.', h = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships', ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    return k60Zip([['[Content_Types].xml', h + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + ct + 'sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="' + ct + 'worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="' + ct + 'styles+xml"/></Types>'],
+      ['_rels/.rels', h + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + rel + '/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml', h + '<workbook xmlns="' + ns + '" xmlns:r="' + rel + '"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels', h + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="' + rel + '/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="' + rel + '/styles" Target="styles.xml"/></Relationships>'],
+      ['xl/styles.xml', h + '<styleSheet xmlns="' + ns + '"><fonts count="2"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="10"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf fontId="1" applyFont="1"/><xf numFmtId="4" applyNumberFormat="1"/><xf numFmtId="4" fontId="1" applyNumberFormat="1" applyFont="1"/></cellXfs></styleSheet>'],
+      ['xl/worksheets/sheet1.xml', sheet]]);
+  }
+  /* A4 landscape pages drawn as pictures; with many columns the whole table is scaled down to fit the width */
+  function sheets() {
+    var M = 40, x = document.createElement('canvas').getContext('2d'), font = function (s, b) { x.font = (b ? 'bold ' : '') + s + 'px Verdana, "DejaVu Sans", sans-serif'; };
+    var cols = D.r.cols, text = function (p, k) { return show(k, p[k]); }, foot = totals().map(function (v, i) { return typeof v === 'number' ? peso(v) : v; });
+    var want = cols.map(function (k, i) { font(13, 1); var w = Math.max(x.measureText(C[k][0]).width, x.measureText(foot[i]).width); font(13); D.rows.forEach(function (p) { w = Math.max(w, Math.min(x.measureText(text(p, k)).width, k === 'desc' ? 330 : 280)); }); return Math.ceil(w) + 18; });
+    var sum = want.reduce(function (a, b) { return a + b; }, 0), W = Math.max(1400, sum + 2 * M), H = Math.round(W * 210 / 297), wid = want.map(function (v) { return v * (W - 2 * M) / sum; });
+    var left = function (j) { return M + wid.slice(0, j).reduce(function (a, b) { return a + b; }, 0); };
+    var pages = [], c, y;
+    var t = function (s, X, Y, size, color, b, al) { font(size, b); x.fillStyle = color; x.textAlign = al || 'left'; x.fillText(s, X, Y); };
+    var wrap = function (s, max, size, b) { font(size, b); var out = [], l = ''; String(s).split(/\s+/).forEach(function (w) { var n = l ? l + ' ' + w : w; if (x.measureText(n).width <= max) { l = n; return; } if (l) out.push(l); l = w; while (l.length > 1 && x.measureText(l).width > max) { var i = l.length - 1; while (i > 1 && x.measureText(l.slice(0, i)).width > max) i--; out.push(l.slice(0, i)); l = l.slice(i); } }); out.push(l); return out; };
+    var page = function () { c = document.createElement('canvas'); c.width = W; c.height = H; x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); x.fillStyle = '#0f3b82'; x.fillRect(0, 0, W, 8); pages.push(c); y = 44; };
+    var head = function () { var L = cols.map(function (k, j) { return wrap(C[k][0], wid[j] - 16, 12, 1); }), h = Math.max.apply(null, L.map(function (a) { return a.length; })) * 16 + 10; x.fillStyle = '#edf3fb'; x.fillRect(M, y, W - 2 * M, h);
+      L.forEach(function (a, j) { a.forEach(function (l, n) { t(l, num(cols[j]) ? left(j) + wid[j] - 8 : left(j) + 8, y + 18 + n * 16, 12, '#10254d', 1, num(cols[j]) ? 'right' : 'left'); }); }); y += h; };
+    var line = function (cells, o) { var L = cells.map(function (v, j) { return wrap(v, wid[j] - 16, 13, o.b); }), h = Math.max.apply(null, L.map(function (a) { return a.length; })) * 17 + 10;
+      if (y + h > H - 46) { page(); head(); } if (o.fill) { x.fillStyle = o.fill; x.fillRect(M, y, W - 2 * M, h); }
+      L.forEach(function (a, j) { a.forEach(function (l, n) { t(l, num(cols[j]) ? left(j) + wid[j] - 8 : left(j) + 8, y + 18 + n * 17, 13, '#10254d', o.b, num(cols[j]) ? 'right' : 'left'); }); }); y += h; x.fillStyle = '#dbe4f0'; x.fillRect(M, y, W - 2 * M, 1); };
+    page();
+    t('PHILIPPINE HEALTH INSURANCE CORPORATION · PRO NCR', M, y, 14, '#50617a'); y += 30;
+    wrap(D.r.name, W - 2 * M, 24, 1).forEach(function (l) { t(l, M, y, 24, '#10254d', 1); y += 28; });
+    wrap(sub(), W - 2 * M, 14).concat(wrap(summary(), W - 2 * M, 14)).forEach(function (l) { t(l, M, y, 14, '#50617a'); y += 20; }); y += 6;
+    head();
+    D.groups.forEach(function (g) {
+      if (g.k != null) { if (y + 60 > H - 46) { page(); head(); } x.fillStyle = '#e1ecfc'; x.fillRect(M, y, W - 2 * M, 26); t(g.k + ' · ' + prs(g.rows.length) + ' · ABC ₱' + peso(tot(g.rows, 'abc')), M + 8, y + 18, 13, '#10254d', 1); y += 26; }
+      g.rows.forEach(function (p) { line(cols.map(function (k) { return text(p, k); }), {}); });
+    });
+    if (D.rows.length) line(foot, { b: 1, fill: '#edf3fb' }); else t('No PRs match this report on that date.', M, y + 26, 14, '#50617a');
+    pages.forEach(function (p, i) { x = p.getContext('2d'); t('KAIROS · ' + sub(), M, H - 18, 12, '#50617a'); t('Page ' + (i + 1) + ' of ' + pages.length, W - M, H - 18, 12, '#50617a', 0, 'right'); });
+    return pages;
+  }
+  function preview() {
+    try {
+      var pages = sheets(); pxClosePv(); PXPV = pages;
+      var d = document.createElement('div'); d.id = 'pxpv'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', 'Print preview');
+      d.innerHTML = '<div class="pxbar"><b>Print preview</b><span>' + pages.length + (pages.length > 1 ? ' pages' : ' page') + ' · A4 landscape</span><button type="button" class="px-btn main1" data-p="print">Print</button><button type="button" class="px-btn" data-p="jpg">Save JPG</button><button type="button" class="px-btn" data-p="pdf">Save PDF</button><button type="button" class="px-btn" data-p="close">Close</button></div><div id="pxpages"></div>';
+      pages.forEach(function (c) { var i = new Image(); i.alt = 'Report page'; i.src = c.toDataURL('image/jpeg', 0.92); d.querySelector('#pxpages').appendChild(i); });
+      d.addEventListener('click', function (e) { e.stopPropagation(); var b = e.target.closest('[data-p]'); if (!b) return; var a = b.dataset.p;
+        if (a === 'close') pxClosePv(); else if (a === 'print') window.print();
+        else (a === 'pdf' ? Promise.resolve().then(function () { return pxPdf(pages); }) : pxJpg(pages)).then(function (blob) { k60Download(blob, fname(a)); }).catch(pxFail); });
+      document.body.appendChild(d); document.body.classList.add('pxprint');
+      var st = document.createElement('style'); st.id = 'pxpage'; st.textContent = '@page{size:A4 landscape;margin:0}'; document.head.appendChild(st);
+    } catch (e) { pxFail(e); }
+  }
+})();
+</script><!--/myreports-->
 </body>
 </html>
