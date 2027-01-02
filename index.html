@@ -1162,7 +1162,7 @@ function memoNames_(r) {
   var sup = sid ? (suppliers_().filter(function (x) { return x.id === sid; })[0] || null) : null;
   return { from: pick(/^from|sign/i), ic: pick(/inspection/i), head: head, euc: c, endorser: sn[0] || null,
            sup: sup ? { id: sup.id, name: sup.name, rep: sup.rep || '', contact: [sup.mob || sup.tel, sup.email].filter(String).join(' / '), addr: sup.addr || '', tel: [sup.tel, sup.mob].filter(String).join('/ '), email: sup.email || '', des: sup.des || '', sal: sup.sal || '', vat: sup.vat || '', pg: sup.pg || '' } : null,
-           pos: sigOf_('NOA and PO / JO') };
+           pos: sigOf_('NOA and PO / JO'), rfq: sigOf_('RFQ contacts') };
 }
 /* End-user contacts (v22): App_Settings rows, Category EUContact, Name = end-user unit, Detail = JSON. */
 function eucOf_() {
@@ -2058,7 +2058,7 @@ var FS = {
   DACON: 'kind|PO or JO|select:PO (goods)~JO (services);control|PO / JO no.|auto;prepared|Date prepared|date;supplier|Winning supplier|supplier;amount|Amount|money;vat|Tax|select:VAT~NON-VAT;cls|Classification|select:Goods~Services;sbac|Date signed by the SBAC Head|date;endorsed|Date endorsed to OVP for approval|date;approved|Date returned approved by OVP|date',
   BACP: 'prepared|Date prepared|date;out|Date endorsed to SBAC|date;back|Date returned to PU|date',
   RFQD: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;supplier|Supplier|supplier;via|Sent by|text?;sent|Date sent|date',
-  RFQL: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;venues|Venues sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?',
+  RFQL: 'prepared|Date prepared|date;from|Period of submission: from|text;to|Period of submission: until|text;items|Items|text?;delivery|Delivery schedule|text?;venues|Venues sent the RFQ (at least 3)|text;via|Sent by|text?;sent|Date sent|date;round|Round|text?;prevNo|Round 1 RFQ no.|text?;prevSent|Round 1 date sent|text?;evfrom|Event date: from|text?;evto|Event date: to|text?;time|Deadline time|text?',
   DCREV: 'received|Date of receipt of quotation|date;amount|Quoted amount|money;lack|Not yet complied|text?;eresult|Result|select:Complied~Awaiting compliance;pending|Result must be Complied (now: Awaiting compliance)|text|eresult=Awaiting;asof|Date as of|date;notes|Notes|text?',
   LREV: 'quotes|Quotations received|text;supplier|Lowest calculated quotation|supplier;amount|Amount|money;absdate|Abstract date prepared|date;lack|Not yet complied|text?;eresult|Result|select:Complied~Awaiting compliance~Not complied · next lowest~Round 2;pending|Result must be Complied|text|eresult=[ANR];asof|Date as of|date;notes|Notes|text?',
   PQ2: 'prepared|Date prepared|date;out|Date endorsed to SBAC|date;back|Date returned to PU|date;presented|Presented to the BAC|date;presult|Result|select:Responsive~Non-responsive;pqnr|Result must be Responsive (Non-responsive goes back to RFQ, round 2)|text|presult=Non;pqer|Post-qualification report|text?',
@@ -2739,7 +2739,7 @@ function saveAppList(token, category, items) {
 
 function saveSignatories(token, report, rows) {
   var u = authAdmin_(token);
-  if (['Executed Contracts', 'PMR', 'PPAs (COA)', 'Endorsement memos', 'End-user heads', 'SNOD / SNOSS', 'RTS letters', 'COA transmittal'].indexOf(report) < 0) throw new Error('Unknown report.');
+  if (['Executed Contracts', 'PMR', 'PPAs (COA)', 'Endorsement memos', 'End-user heads', 'SNOD / SNOSS', 'RTS letters', 'COA transmittal', 'RFQ contacts'].indexOf(report) < 0) throw new Error('Unknown report.');
   rows = (rows || []).map(function (x) { return { label: String(x.label || '').trim(), name: String(x.name || '').trim(), title: String(x.title || '').trim(), active: x.active !== false }; })
     .filter(function (x) { return x.label || x.name || x.title; });
   rows.forEach(function (x) { if (!x.label) throw new Error('Every signatory needs a label, e.g. "Prepared by".'); });
@@ -4846,7 +4846,7 @@ function lovRound2(token, prNo, reason) {
     var q1 = jsonOf_(rows.rfql.Data), arch = { reason: String(reason || 'Round 2').slice(0, 300), at: at, by: u.name, rfql: Object.assign({}, q1, { _no: rows.rfql.Doc_No || '' }), lrev: rows.lrev ? jsonOf_(rows.lrev.Data) : {} };
     addRow_(TAB.ms, { PR_No: prNo, Step_Id: 'round1', Step: 'Canvass Round 1 (failed)', Doc_No: '', Data: JSON.stringify(arch), Done: 'Yes', Started_At: at, Done_At: at });
     if (rows.lrev) putRow_(TAB.ms, rows.lrev._row, { Data: '', Done: 'No', Done_At: '' });
-    putRow_(TAB.ms, rows.rfql._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ delivery: q1.delivery || '', items: q1.items || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfql.Doc_No || '', prevSent: q1.sent || '' }) });
+    putRow_(TAB.ms, rows.rfql._row, { Doc_No: '', Done: 'No', Done_At: '', Data: JSON.stringify({ evfrom: q1.evfrom || '', evto: q1.evto || '', time: q1.time || '', delivery: q1.delivery || '', items: q1.items || '', venues: q1.venues || '', via: q1.via || '', round: '2', prevNo: rows.rfql.Doc_No || '', prevSent: q1.sent || '' }) });
     putRow_(TAB.reg, r._row, { Updated_By: u.name, Updated_At: at });
     log_(u.name, prNo, 'Canvass failed · Round 2', arch.reason);
     refreshNext_(findPR_(prNo), at);
@@ -17851,7 +17851,7 @@ k57Paper = (function (orig) { return function (d, R, c, ci) { var h = String(ori
 /* ============ v128: DA windows per approved mockup v125 (1 Jan 2027) — one milestone per window, tabs prepare → send → record ============
    ② Request for Price Validation (Preparation · Send) · ③ Receipt and evaluation · ④ Contract (PO / JO · Tax · Routing). BUR / CAF onward: existing windows. */
 function k62M(d, id) { return ((d.ms || []).filter(function (x) { return x.id === id; })[0]) || {}; }
-function k62Date(k, v) { return '<input type="date" data-k="' + k + '"' + (k === 'to' || k === 'closing' ? ' data-future="1"' : '') + ' value="' + esc(v || '') + '" style="width:160px">'; }
+function k62Date(k, v) { return '<input type="date" data-k="' + k + '"' + (k === 'to' || k === 'closing' || k === 'evfrom' || k === 'evto' ? ' data-future="1"' : '') + ' value="' + esc(v || '') + '" style="width:160px">'; }
 function k62Row(l, inner, cap) { return '<label>' + l + '</label><div>' + inner + (cap ? '<div class="k62cap">' + cap + '</div>' : '') + '</div>'; }
 function k62Num(v) { return Number(String(v == null ? '' : v).replace(/[^0-9.]/g, '')) || 0; }
 function k62Sup(id) { return (S.sup || []).filter(function (s) { return s.id === id; })[0] || null; }
@@ -18192,6 +18192,7 @@ function k64Rfq(d, tab) {
     pick: function (p, paint) { if (p.key === 'ven') { if (ven.indexOf(p.id) < 0) ven.push(p.id); sync(); } else V[p.key] = p.id; paint(); },
     body: function (t) {
       if (t === 0) return (r2 ? k62Row('Round 1', '<div class="k63ro">' + esc((V.prevNo || 'RFQ') + (V.prevSent ? ' · sent ' + k60Date(V.prevSent) : '') + ' · canvass failed') + '</div>') : '') + k62Row('Date prepared', k62Date('prepared', V.prepared)) + k62Row('Period of submission', '<div class="k63pair">' + k62Date('from', V.from) + '<span>to</span>' + k62Date('to', V.to) + '</div>') +
+        (tp !== 'lov' ? '' : k62Row('Deadline time', '<input type="time" data-k="time" value="' + esc(V.time || '') + '" style="width:160px">') + k62Row('Event date', '<div class="k63pair">' + k62Date('evfrom', V.evfrom) + '<span>to</span>' + k62Date('evto', V.evto) + '</div>')) +
         k62Row('Delivery schedule', del160(V.delivery)) +
         k62Row('Items', '<span class="v5seg"><button type="button" data-k62mi="0" class="' + (mi ? '' : 'on') + '">Single item</button><button type="button" data-k62mi="1" class="' + (mi ? 'on' : '') + '">Multiple items</button></span>') +
         '<label></label><div>' + k63Grid(mi ? it : it.slice(0, 1), mi, Number(d.pr.ABC) || 0) + '</div>' +
@@ -18207,7 +18208,7 @@ function k64Rfq(d, tab) {
           : (lov ? '' : k62Row('Email address', '<div class="k63cp"><div class="k63ro">' + esc(m.to || '—') + '</div><button type="button" class="btn" data-k64cp="to">Copy</button></div>') + k62Row('Subject', '<div class="k63cp"><div class="k63ro">' + esc(m.subject) + '</div><button type="button" class="btn" data-k64cp="subject">Copy</button></div>') + k62Row('Message', '<div class="k63cp"><div class="k63ro">Template message (not shown)</div><button type="button" class="btn" data-k64cp="body">Copy</button></div>'))) +
         k62Row('Date sent', k62Date('sent', V.sent)); },
     print: function (t) { if (t === 0) { var h = rfqPaper(), inv = tp !== 'dc' ? '' : k64LtrInv(d, V, k62Sup(V.supplier)), all = h + inv;
-        return [['Print preview › Print (RFQ' + (tp !== 'dc' ? '' : ' + invitation letter') + ')', function () { v90OpenPv('Request for Quotation · PR ' + d.pr.PR_No, '<div class="rbpaper">' + all + '</div>', function () { printSlip(all); }); }], ['Save PDF', function () { printSlip(all); }], ['Save Word', function () { v5Doc(all, 'RFQ ' + (no || d.pr.PR_No)); }]]; }
+        return [['Print preview › Print (RFQ' + (tp === 'lov' ? ' + cover letter' : tp !== 'dc' ? '' : ' + invitation letter') + ')', function () { v90OpenPv('Request for Quotation · PR ' + d.pr.PR_No, '<div class="rbpaper">' + all + '</div>', function () { printSlip(all); }); }], ['Save PDF', function () { printSlip(all); }], ['Save Word', function () { v5Doc(all, 'RFQ ' + (no || d.pr.PR_No)); }]]; }
       if (t === 2) return null;
       if (V.via !== 'Gmail' && V.sentAt) { var pf = k62Proof(d, V, no, mail(k62Sup(V.supplier))); return [['Proof of sending · Print preview › Print', function () { v90OpenPv('Proof of sending · PR ' + d.pr.PR_No, pf, function () { printSlip(pf); }); }], ['Proof of sending · Save PDF', function () { printSlip(pf); }]]; }
       return null; },
@@ -18469,7 +18470,7 @@ kRfqBuilder = (function (orig) { return function (prNo) { var d = S.det.assess, 
 /* ============ v133: official RFQ paper (cover page + Annex A + Annex B) for DC / LOV / SVP · LOV Abstract of Quotations (aoc_lov) ·
    LOV round 2 · Legal endorsement from a template typed in Master data ============ */
 function k64RfqDoc(d, V, no, it) {
-  var f = Object.assign({}, d.rfqForm || {}, { items: (it || []).filter(function (x) { return x.desc || x.qty; }).map(function (x) { return { qty: x.qty, unit: x.unit, desc: x.desc, price: x.abc }; }), title: k64Title(d), pgneed: k64Tpl(d) === 'svp' && Number(d.pr.ABC) >= 200000, pgno: V.pgref || '' }); if (V.delivery) f.delivery = V.delivery;
+  var f = Object.assign({}, d.rfqForm || {}, { items: (it || []).filter(function (x) { return x.desc || x.qty; }).map(function (x) { return { qty: x.qty, unit: x.unit, desc: x.desc, price: x.abc }; }), title: k64Title(d), pgneed: k64Tpl(d) === 'svp' && Number(d.pr.ABC) >= 200000, pgno: V.pgref || '' }); if (V.delivery) f.delivery = V.delivery; if (k64Tpl(d) === 'lov') { f.time = V.time || ''; f.event = ev164(V); }
   var dd = Object.assign({}, d, { docs: Object.assign({}, d.docs || {}, { RFQ: { Date1: V.prepared || '', Date2: V.from || '', Date3: V.to || '', Doc_No: no || '' } }) });
   try { return rfqDoc(dd, f); } catch (e) { return k62RpvPaper(d, V, no).replace('REQUEST FOR PRICE VALIDATION', 'REQUEST FOR QUOTATION'); } }
 
@@ -18478,7 +18479,7 @@ k64Abs = function (d, Q, V) { var p = d.pr, abc = Number(p.ABC) || 0, rq = k62M(
   var L = Q.slice().sort(function (a, b) { var x = k62Num(a.amount), y = k62Num(b.amount); if (!x) return 1; if (!y) return -1; return x - y; }), bid = L.filter(function (q) { return k62Num(q.amount); });
   var rk = function (q) { var i = bid.indexOf(q), a = k62Num(q.amount); if (i < 0) return 'no submitted quotation'; var t = i === 0 ? (bid.length === 1 ? 'Single Calculated Quotation' : 'Lowest Calculated Quotation') : i === bid.length - 1 ? 'Highest quoted price' : (i + 1) + (['st', 'nd', 'rd'][i] || 'th') + ' Lowest quoted price'; return t + (a > abc ? '. Beyond the Approved Budget for the Contract.' : ''); };
   var W = [4, 22, 24, 17, 15, 18], T = W.reduce(function (a, b) { return a + b; }, 0), cg = '<colgroup>' + W.map(function (w) { return '<col style="width:' + (w / T * 100).toFixed(2) + '%">'; }).join('') + '</colgroup>', win = bid[0], per = (k60Date(rq.from) || '__________') + ' to ' + (k60Date(rq.to) || '__________');
-  var H = [['Procurement Mode:', 'Section 35.9 / Lease of Real Property and Venue'], ['Project Name:', '<b>' + esc(k64Title(d)) + '</b>'], ['Date of Event:', esc(V.event || '')], ['PR Number:', esc(p.PR_No)]];
+  var H = [['Procurement Mode:', 'Section 35.9 / Lease of Real Property and Venue'], ['Project Name:', '<b>' + esc(k64Title(d)) + '</b>'], ['Date of Event:', esc(V.event || ev164(rq))], ['PR Number:', esc(p.PR_No)]];
   var td = 'border:.5px solid #000;padding:3pt 4pt;vertical-align:middle';
   return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<table style="width:100%;border-collapse:collapse;font-size:10pt">' + cg + '<tr><td colspan="6" style="text-align:center;font-size:14pt;font-weight:bold;padding:6pt 0 8pt">ABSTRACT OF QUOTATIONS</td></tr>' +
     H.map(function (h) { return '<tr><td colspan="2">' + h[0] + '</td><td colspan="4">' + h[1] + '</td></tr>'; }).join('') +
@@ -19910,7 +19911,7 @@ function v155Word(html) {
   /* text in a cell goes in its own paragraph with no spacing, and what fits on one line stays on one line */
   function cell(h, al) { return /<(p|div|table|ul|ol|br clear)\b/.test(h) ? h : '<p style="margin:0;text-align:' + al + '">' + (h || '&nbsp;') + '</p>'; }
   function one(el) { var h = el.offsetHeight, w = el.style.whiteSpace; el.style.whiteSpace = 'nowrap'; var k = el.offsetHeight === h; el.style.whiteSpace = w; return k ? ' nowrap' : ''; }
-  var first = 1, seen = 0;
+  var first = 1, seen = 0, lh164 = function (n, cs) { return n.closest('.r8') && cs.lineHeight !== 'normal' ? ';margin-top:0pt;margin-bottom:0pt;line-height:' + pt(cs.lineHeight) : ''; };
   function conv(n) {
     if (n.nodeType === 3) { if (n.nodeValue.trim() && !n.parentNode.closest('.rq-fix')) seen = 1; var t = n.nodeValue, u = n.parentNode && getComputedStyle(n.parentNode).textTransform; return esc(u === 'uppercase' ? t.toUpperCase() : t); }
     if (n.nodeType !== 1) return ''; var g = n.tagName.toLowerCase(), cs = getComputedStyle(n); if (g === 'style' || g === 'script' || cs.display === 'none') return ''; if (g === 'br') return '<br>'; if (n.matches('.rq-sp')) return ''; if (n.matches('.rq-wrap')) return kids(n.tBodies[0].rows[0].cells[0]);
@@ -19918,18 +19919,18 @@ function v155Word(html) {
     var paper = n.matches('.d5noa,.d5pg,.mm-paper'), brk = (paper && !first) || (/page|always/.test(cs.breakBefore) && seen) ? '<br clear="all" style="page-break-before:always">' : ''; if (paper) first = 0;
     if (/^(table|thead|tbody|tfoot|tr|td|th|ul|ol|li)$/.test(g)) { var a = ['colspan', 'rowspan'].map(function (k) { return n.getAttribute(k) ? ' ' + k + '="' + n.getAttribute(k) + '"' : ''; }).join(''), wd = '';
       if (/^t[dh]$/.test(g)) { wd = 'width:' + pt(n.getBoundingClientRect().width) + ';vertical-align:' + (/top|middle|bottom/.test(cs.verticalAlign) ? cs.verticalAlign : 'middle') + ';' + bord(cs) + pad(cs); }
-      var st = g === 'table' ? 'width:' + pt(n.getBoundingClientRect().width) + ';' + TB + mar(cs) + bord(cs) : g === 'tr' ? 'height:' + pt(n.getBoundingClientRect().height) + ';' : /^(thead|tbody|tfoot)$/.test(g) ? '' : wd + font(cs) + 'text-align:' + cs.textAlign + ';' + (g === 'li' ? mar(cs) : '') + (clear(cs.backgroundColor) ? '' : 'background:' + hex(cs.backgroundColor) + ';');
-      return brk + '<' + g + a + (/^(table|td|th)$/.test(g) ? ' width="' + Math.round(n.getBoundingClientRect().width) + '"' : '') + (g === 'table' ? ' cellspacing="0" cellpadding="0"' : '') + ' style="' + st + '">' + (/^t[dh]$/.test(g) ? cell(kids(n), cs.textAlign) : kids(n)) + '</' + g + '>'; }
+      var st = g === 'table' ? 'width:' + pt(n.getBoundingClientRect().width) + ';' + TB + mar(cs) + bord(cs) : g === 'tr' ? 'height:' + pt(n.getBoundingClientRect().height) + ';' : /^(thead|tbody|tfoot)$/.test(g) ? '' : wd + font(cs) + 'text-align:' + cs.textAlign + ';' + (g === 'li' ? mar(cs) + (n.closest('.r8') ? 'line-height:' + pt(cs.lineHeight) + ';' : '') : '') + (clear(cs.backgroundColor) ? '' : 'background:' + hex(cs.backgroundColor) + ';');
+      return brk + '<' + g + a + (/^(table|td|th)$/.test(g) ? ' width="' + Math.round(n.getBoundingClientRect().width) + '"' : '') + (g === 'table' ? ' cellspacing="0" cellpadding="0"' : '') + ' style="' + st + '">' + (/^t[dh]$/.test(g) ? cell(kids(n), cs.textAlign + lh164(n, cs)) : kids(n)) + '</' + g + '>'; }
     if (!block(cs)) { var w0 = n.getBoundingClientRect().width; if (/inline-block/.test(cs.display) && !n.textContent.trim() && px(cs.borderBottomWidth)) return new Array(Math.max(6, Math.round(w0 / 5))).join('_');
       return '<span style="' + font(cs) + (clear(cs.backgroundColor) ? '' : 'background:' + hex(cs.backgroundColor) + ';') + '">' + kids(n) + '</span>'; }
     var side = /flex|grid/.test(cs.display) && n.children.length > 1 && ![].some.call(n.childNodes, function (x) { return x.nodeType === 3 && x.nodeValue.trim(); }), body = side ? rows(n) : kids(n);
     var b = bord(cs), bg = !clear(cs.backgroundColor) && hex(cs.backgroundColor) !== '#ffffff';
     if (!paper && (b || bg)) { if (!n.textContent.trim() && !n.children.length && n.getBoundingClientRect().height < 4) return '<p style="margin:0;font-size:1pt;line-height:3pt;' + b + '">&nbsp;</p>';
-      var top = px(cs.marginTop); return brk + (top > 1 ? '<p style="margin:0;font-size:1pt;line-height:' + pt(top) + '">&nbsp;</p>' : '') + '<table width="' + Math.round(n.getBoundingClientRect().width) + '" cellspacing="0" cellpadding="0" style="width:' + pt(n.getBoundingClientRect().width) + ';' + TB + '"><tr><td width="' + Math.round(n.getBoundingClientRect().width) + '" style="' + font(cs) + b + pad(cs) + (bg ? 'background:' + hex(cs.backgroundColor) + ';' : '') + 'text-align:' + cs.textAlign + '">' + cell(body, cs.textAlign) + '</td></tr></table>'; }
+      var top = px(cs.marginTop); return brk + (top > 1 ? '<p style="margin:0;font-size:1pt;line-height:' + pt(top) + '">&nbsp;</p>' : '') + '<table width="' + Math.round(n.getBoundingClientRect().width) + '" cellspacing="0" cellpadding="0" style="width:' + pt(n.getBoundingClientRect().width) + ';' + TB + '"><tr><td width="' + Math.round(n.getBoundingClientRect().width) + '" style="' + font(cs) + b + pad(cs) + (bg ? 'background:' + hex(cs.backgroundColor) + ';' : '') + 'text-align:' + cs.textAlign + '">' + cell(body, cs.textAlign + lh164(n, cs)) + '</td></tr></table>'; }
     var tg = /<(p|div|table|ul|ol|br clear)\b/.test(body) ? 'div' : 'p'; return brk + '<' + tg + ' style="' + font(cs) + (paper ? '' : mar(cs) + pad(cs)) + 'text-align:' + alg(n, cs) + ';line-height:' + (cs.lineHeight === 'normal' ? 'normal' : pt(cs.lineHeight)) + '">' + body + '</' + tg + '>';
   }
   try { var P = box.querySelector('.d5noa,.mm-paper'), pc = P && getComputedStyle(P), side = P ? Math.max(12, (210 - (P.getBoundingClientRect().width - ins(pc)) * 25.4 / 96) / 2).toFixed(0) : 14;
-    return { m: P ? '12mm ' + side + 'mm 10mm' : '14mm', h: kids(box) }; } finally { box.parentNode.removeChild(box); }
+    return { m: P && P.matches('.rq8') ? '9mm 17mm 7mm 19mm' : P ? '12mm ' + side + 'mm 10mm' : '14mm', h: kids(box) }; } finally { box.parentNode.removeChild(box); }
 }
 v5Doc = (function (orig) { return function (html, name) {
   html = String(html || ''); if (/class="d5(pg|noa)"/.test(html) && !/k60l/.test(html)) return orig.apply(this, arguments);   /* the PO / JO and the SVP notice of award already keep their look */
@@ -20787,6 +20788,103 @@ v5Noa = function (F) {
     '<div class="sg">Very truly yours,<br><br><br><b>' + esc(F.noaSig.name) + '</b><br>' + esc(F.noaSig.title) + '<br>PhilHealth Regional Office NCR</div>' +
     '<div class="cf">Conforme:<div class="ln" style="height:18pt"></div><div class="ln"></div><table><tr><td style="width:27pt">Date:</td><td style="border-bottom:.6pt solid #000">&nbsp;</td></tr></table></div></div>' + tuv163('nf163') + '</div>';
 };
+</script>
+<style id="v164css">
+.d5noa.rq8{line-height:12.2pt;font-size:11pt}.rq8 .r8{margin:3pt -26pt 0 -14pt;color:#000}
+.rq8 .r8 p{margin:0 0 8.5pt;font-size:11pt;line-height:12.2pt}.rq8 h1.r8h{font-size:15pt;line-height:17pt;margin:0;text-align:center;text-decoration:none;letter-spacing:0;font-weight:bold}.rq8 h1.ln{border-bottom:1.5pt solid #000;padding-bottom:1.5pt}
+.rq8 table{border-collapse:collapse}.rq8 .r8 td{border:0;padding:0;font-size:11pt;line-height:12.2pt;vertical-align:top;background:none;white-space:normal}.rq8 .r8 td.u{border-bottom:1pt solid #000}.rq8 .ml{color:#00f;text-decoration:underline}
+.rq8 table.mt{width:auto!important;margin:7pt 0 11pt auto}.rq8 .r8 .mt td{font-weight:bold;white-space:nowrap}.rq8 .r8 .mt td+td{padding:0 10pt 0 4pt;min-width:98pt;font-size:10.3pt}.rq8 .r8 .mt td:first-child{padding-right:12pt}
+.rq8 .r8 p.tt{margin:0 30pt 8pt 36pt;text-align:center;font-weight:bold;font-size:11pt}
+.rq8 .kv{margin:0 0 8.5pt 48pt}.rq8 .r8 .kv td:first-child{width:144pt}
+.rq8 .ct{width:100%;table-layout:fixed;margin:0 0 7pt}.rq8 .r8 .ct td{font-size:10pt;line-height:10.6pt;padding:0 0 7pt 6pt}.rq8 .r8 .ct td.c{width:190pt;text-align:center;font-size:8.7pt;line-height:9.6pt;padding:1pt 4pt 0 0;white-space:nowrap!important}.rq8 .ct .h{font-size:10.5pt}.rq8 .ct td b{font-size:10.6pt}.rq8 .ct td.c b{font-size:9.2pt}.rq8 .ct td.c b.h{font-size:10.6pt}.rq8 sup{font-size:6pt;line-height:0}.rq8 .ct .ml{font-size:9.6pt}
+.rq8 ol.rl{margin:0 0 7pt;padding-left:36pt}.rq8 ol.rl li{line-height:12.6pt;padding-left:0;font-size:11pt;text-align:left}
+.rq8 .bx{border:3pt solid #000;margin:0 34pt 0 17pt;padding:3pt 9pt 4pt;font-size:12.6pt;line-height:13.2pt}.rq8 .bx .c{text-align:center;font-size:14.5pt;line-height:16pt;margin-bottom:4pt}.rq8 .bx ul{margin:0;padding-left:17pt}.rq8 .bx ul li{text-align:left;list-style:disc}
+.rq8 .r8 p.ax{text-align:center;font-weight:bold;font-size:12.6pt;margin:0 0 9pt}.rq8 .ln5{width:466pt;margin:5pt 0 15pt}.rq8 .r8 .ln5 td{height:14.6pt;vertical-align:bottom;padding-left:5pt}.rq8 .r8 .ln5 td:first-child{width:121pt}.rq8 .r8 p.af{font-size:11.8pt;line-height:12.6pt;margin-bottom:6pt}
+.rq8 .at{width:100%;table-layout:fixed}.rq8 .r8 .at td,.rq8 .r8 .at th{border:.75pt solid #000;padding:1.5pt 3.5pt;font-size:10.3pt;line-height:11pt;vertical-align:middle;overflow-wrap:break-word}.rq8 .r8 .at .h>*{background:#BFBFBF;-webkit-print-color-adjust:exact;print-color-adjust:exact}.rq8 .r8 .at th{font-weight:bold;text-align:center;color:#000;font-size:9.8pt;line-height:10.3pt;padding:1.5pt 2pt;text-transform:none;letter-spacing:0;white-space:normal}.rq8 .at th small{font-size:7.8pt;font-weight:normal;font-style:italic;line-height:8pt}.rq8 .at th i{display:block;font-size:8.8pt;line-height:9pt;font-weight:normal;text-align:left;padding:0 2pt}.rq8 .at .so{font-size:12.4pt;line-height:13pt}
+.rq8 .r8 .at td.c,.rq8 .r8 .at div.c{text-align:center}.rq8 .r8 .at td.n{text-align:right;white-space:nowrap;padding:1.5pt 1.5pt;font-size:10.2pt}.rq8 .r8 .at td.ds{font-size:11.5pt;line-height:12.3pt;text-align:left}.rq8 .r8 .at td.one{padding:12pt 4pt;text-align:justify}.rq8 .r8 .at td.one.c{text-align:center;padding:22pt 4pt}.rq8 .at .sp{margin-top:12pt}.rq8 .r8 .at .tot td{height:13pt}
+.rq8 table.cp{width:517pt;margin:13pt 0 14pt -9pt;table-layout:fixed}.rq8 .r8 .cp td{border:.75pt solid #000;padding:1pt 5.4pt}.rq8 .r8 .cp td:first-child{width:364pt}.rq8 .r8 .cp td.b{vertical-align:bottom;height:28pt}.rq8 .r8 .cp td.d{height:31pt;vertical-align:middle}
+.rq8 .r8 p.ce{text-align:center;font-size:12.6pt;margin:0 0 22pt}.rq8 .r8s{width:195pt;margin:0 6pt 0 auto;text-align:center;font-size:11pt;line-height:12pt}.rq8 .r8s div{border-top:1.5pt solid #000;padding-top:1pt;margin-bottom:12pt}.rq8 .r8s div.b{border-top:.75pt solid #000;margin:0 9pt 15pt}.rq8 .r8s div:last-child{margin-bottom:0}.rq8 .nx{height:6pt}
+.rq8 .bx.tc{margin:0 41pt 0 21pt;padding:3pt 7pt 5pt 9pt;font-size:11pt;line-height:12pt}.rq8 .bx.tc .c{font-size:12.6pt;line-height:14pt;margin-bottom:5pt}.rq8 .bx.tc ol{margin:0;padding-left:23pt}.rq8 .bx.tc li{text-align:justify;font-size:11pt;line-height:12pt}.rq8 .r8 p.dc{margin:11pt 41pt 14pt 27pt;font-size:12.6pt;line-height:13.4pt;text-align:left}
+.rq8 .r8c,.rq8 .r8 .r8c p,.rq8 .r8 .r8c td{font-size:13.2pt;line-height:14.2pt}.rq8 .r8c h1.r8h{font-size:17.5pt;line-height:19pt}.rq8 .r8c .lv{text-align:center;font-size:15pt;line-height:17pt}.rq8 .r8 .r8c p{margin:0 0 14.2pt}.rq8 .r8 .r8c p.dt{margin:38pt 0 26pt;text-align:left}.rq8 .r8c .bl{width:100%;margin:0 0 16pt;border-bottom:1.5pt solid #000}.rq8 .r8 .r8c .bl td:first-child{white-space:nowrap!important;width:1%;padding-right:4pt}.rq8 .r8 .r8c .bl td.u{border-bottom:.75pt solid #000}.rq8 .r8 .r8c p.sg{margin-top:56pt;text-align:left}
+.rbpaper>.rq8,.v90paper>.rq8{margin-left:auto;margin-right:auto}.rbpaper>.rq8+.d5noa{border-top:1px dashed #C9D3E0}
+.rq8 .r8 .at td.q{white-space:nowrap;padding:1.5pt 0;font-size:9.8pt}.rq8 .ev{white-space:nowrap}
+.rq8 p.tt u{font-size:10.3pt}
+.kt2prev .rbpaper:has(.rq8),.v90pv .rbpaper:has(.rq8){padding:6px 0}.kt2prev .rbpaper:has(.rq8){overflow-x:hidden}
+@media screen and (max-width:520px){.v90pv .rbpaper:has(.rq8){zoom:.42}}
+#v155w .rq8 .bx.tc{margin:0 0 0 0;font-size:10.6pt}#v155w .rq8 .bx.tc li{font-size:10.6pt;line-height:11.4pt}#v155w .rq8 .r8 p.dc{margin-top:4pt;margin-bottom:6pt}#v155w .rq8 .r8s div,#v155w .rq8 .r8s div.b{margin-bottom:5pt}
+</style>
+<script id="v164rfq">
+/* ============ v164: the RFQ as in the office files (goods: RFQ-NCR-26-376 and 377 · Lease of Venue: RFQ-JOC-26-001), on the official letterhead.
+   Every page is a full A4 page with its own letterhead and mark. Long item lists go on to more pages, never cut. ============ */
+var RFQ_REQ164 = { goods: ['Latest Mayor’s Business Permit;', 'PhilGEPS Registration Number; and', 'Proof of PhilHealth Contribution (Latest 3 Months).', 'Notarized Omnibus Sworn Statement (for Small Value Procurement, with ABC amounting to >200k)', 'Updated Tax Clearance Certificate', 'Latest Annual Income Tax Return (For ABCs amounting to >500k)'],
+  lov: ['Mayor’s /Business Permit for CY{y};', 'PhilGEPS Registration Number; and', 'Proof of PhilHealth Contribution (Latest 3 Months).', 'Notarized Secretary’s Certificate', 'Latest Annual Income Tax Return (ITR)', 'Tax Clearance Certificate'] };
+function per164(a, b) { var x = String(a || '').match(/^(\d{4})-(\d{2})-(\d{2})/), y = String(b || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!x || !y || a === b) return k60Date(a || b);
+  if (x[1] !== y[1]) return k60Date(a) + ' - ' + k60Date(b); if (x[2] !== y[2]) return k60Date(a).replace(/, \d{4}$/, '') + ' - ' + k60Date(b); return k60Date(a).replace(/, \d{4}$/, '') + '-' + Number(y[3]) + ', ' + y[1]; }
+/* names and emails on the RFQ: Settings › Signatories › RFQ contacts */
+function con164(d) { var m = d.memo || {}, L = m.rfq || [], pos = m.pos || [], by = function (re) { return L.filter(function (x) { return re.test(x.label || ''); }); }, b = by(/buyer|canvasser/i), pu = by(/procurement/i)[0] || {}, sb = by(/sbac|secretariat/i)[0] || {};
+  var cs = d.coaSig && d.coaSig.name && /procurement/i.test(d.coaSig.title || '') ? d.coaSig.name : m.from && m.from.name && /procurement/i.test(m.from.title || '') ? m.from.name : '', ps = pos.filter(function (x) { return /sbac|secretariat/i.test((x.label || '') + ' ' + (x.title || '')); })[0] || {};
+  return { b1: b[0] || {}, b2: b[1] || {}, pu: { name: pu.name || cs, title: pu.title }, sb: { name: sb.name || ps.name, title: sb.title } }; }
+function pg164(h) { return '<div class="d5noa k60l rq8"><div class="k60b">' + k60Lh() + '<div class="r8">' + h + '</div></div>' + k60Ft() + '</div>'; }
+function hgt164(h) { var b = document.createElement('div'); b.className = 'v90paper'; b.style.cssText = 'position:fixed;left:-20000px;top:0;width:190mm;padding:0;visibility:hidden'; b.innerHTML = '<div class="d5noa k60l rq8" style="height:auto;display:block;overflow:visible">' + h + '</div>'; document.body.appendChild(b); return b; }
+rfqDoc = function (d, f) {
+  var p = d.pr, rq = (d.docs || {}).RFQ || {}, lov = /venue/i.test(p.Mode || ''), items = f.items || [], abc = Number(p.ABC) || 0, mode = RFQ_MODE[p.Mode] || [p.Mode, p.Mode], tot = rfqTotal(items), many = items.length > 1, C = con164(d), T = String(f.title || p.Particulars || '');
+  var tm = f.time && typeof rbTime === 'function' ? rbTime(f.time) : '', ml = function (v) { return v ? '<i class="ml">' + esc(v) + '</i>' : ''; }, e1 = /@/.test(C.b1.title || '') ? C.b1.title : '', e2 = /@/.test(C.pu.title || '') ? C.pu.title : '';
+  var sig = '<div class="r8s"><div class="a">Signature over Printed Name</div><div class="b">Position / Designation</div><div class="a">Date</div></div>';
+  var who = function (o, ph, t, last) { return '<b>' + esc(o.name || ph) + '</b><br>' + t + '<br>' + (last || ml(/@/.test(o.title || '') ? o.title : '') || '&nbsp;'); };
+  /* Lease of Venue: cover letter */
+  var cover = !lov ? '' : pg164('<div class="r8c"><h1 class="r8h">REQUEST FOR QUOTATION</h1><div class="lv"><u>Lease of Venue</u></div><p class="dt">' + (esc(k60Date(rq.Date1)) || '_______________') + '<br><b>RFQ No:</b> ' + esc(rq.Doc_No || '') + ' (' + esc(String(p.PR_No || '').split('-').slice(1, 2)[0] || p.PR_No) + ')</p>' +
+    '<table class="bl">' + ['Company / Business Name:', 'Address:', 'Business / Mayor’s Permit No.:', 'PhilGEPS Registration Number (required):'].map(function (l) { return '<tr><td><i>' + l + '</i></td><td class="u"></td></tr>'; }).join('') + '</table>' +
+    '<p>The PRO NCR Bids and Awards Committee intends to procure a Lease of Privately Owned Venue for the Conduct of <b>' + esc(T) + ' on ' + (f.event ? '<span class="ev">' + esc(f.event) + '</span>' : '____________________') + '</b>, through Section 35.9 of the Implementing Rules and Regulations of R.A.&nbsp;12009.</p>' +
+    '<p>Please quote your best offer based on the Technical Specifications as attached herein the Request for Quotation (RFQ). Submit your quotation duly signed by you or your duly authorized representative not later than the <b>deadline on ' + (esc(k60Date(rq.Date3)) || '_______________') + '</b>' + (tm ? ' at ' + esc(tm.replace(/AM$/i, 'a.m.').replace(/PM$/i, 'p.m.')) : '.') + '</p>' +
+    '<p>For any clarification, you may contact us at telephone no. 8-3557140 / 8-4412579' + (e1 || e2 ? ' or email address at ' + [e1, e2].filter(String).map(function (x) { return '<span class="ml">' + esc(x) + '</span>'; }).join(' / ') : '') + '</p>' +
+    '<p class="sg"><b>' + esc(String(C.pu.name || '[Head, Procurement Unit]').replace(/^(Mr|Ms|Mrs)\.?\s+/i, '').toUpperCase()) + '</b><br>Head, Procurement Unit<br>PhilHealth Regional Office – NCR</p></div>');
+  var yr = function () { var m = String(rq.Date1 || todayISO()).match(/^(\d{4})-(\d{2})/); return m[2] === '01' ? m[1] - 1 : m[1]; };
+  var per = lov ? per164(rq.Date2, rq.Date3) + (tm ? ' | ' + tm.replace(/\s+/g, '') : '') : rfqPeriod(rq.Date2, rq.Date3) + (tm ? ', until ' + tm : '');
+  var page1 = pg164((k56Round(d) === 2 ? '<div class="k56rq">ROUND 2</div>' : '') + '<h1 class="r8h ln">REQUEST FOR QUOTATION</h1><table class="mt"><tr><td>Date:</td><td class="u">' + esc(rfqDate(rq.Date1)) + '</td></tr><tr><td>RFQ No.</td><td class="u">' + esc(rq.Doc_No || '') + '</td></tr>' + (f.pgneed ? '<tr><td>PhilGEPS Posting Control No.</td><td class="u">' + esc(f.pgno) + '</td></tr>' : '') + '</table>' +
+    '<p>The <b>Philippine Health Insurance Corporation (PhilHealth)</b> through its Secretariat for the Bids and Awards ' + (lov ? 'Committees (SBAC)' : 'Committee – Procurement Unit') + ', intends to procure:</p>' +
+    '<p class="tt">' + (lov ? '<u>' : '') + esc(T.toUpperCase()) + (lov ? '</u>' : '') + '</p>' +
+    '<table class="kv">' + [['Approved Budget', '<b>: PhP ' + peso(abc) + '</b>'], ['Purchase Request No/s', '<b>: ' + esc(p.PR_No) + '</b>'], ['Mode of Procurement', '<b>:</b> ' + (lov ? 'Sec. 35.9 | Lease of Real Property and/or Venue' : esc(mode[0]))], ['Period of submission', '<b>: ' + esc(per) + '</b>'], ['Delivery Period', '<b>:</b> ' + esc(f.delivery || 'As scheduled')]].map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>'; }).join('') + '</table>' +
+    '<p>Interested bidders/suppliers of known qualifications are hereby invited to submit a price quotation signed by its authorized representative at the address below and/or thru email to the following addresses:</p>' +
+    '<table class="ct"><tr><td rowspan="2" class="c">' + (lov ? '<b>SECRETARIAT FOR THE BIDS &amp; AWARDS<br>COMMITTEE</b><br>Procurement Unit<br>' : '<b class="h">PROCUREMENT UNIT, PRO NCR</b><br>Secretariat for the Bids and Awards Committees (SBAC)<br>') + 'Philippine Health Insurance Corporation<br>' + (lov ? '19' : '9') + '<sup>th</sup> Floor, Procurement Unit<br>Panorama Technocenter Bldg.,<br>1029 EDSA Project 7, Quezon City<br>Telephone: (02) 8355-7140<br>(02) 8441-2579</td>' +
+    '<td>' + who(C.b1, '[Buyer / Canvasser 1]', 'Buyer / Canvasser Designate') + '</td><td>' + who(C.b2, '[Buyer / Canvasser 2]', 'Buyer / Canvasser Designate') + '</td></tr><tr><td>' + who(C.pu, '[Head, Procurement Unit]', 'Head, Procurement Unit') + '</td><td>' + who(C.sb, '[Head, SBAC]', 'Head, SBAC', '<i>PRO NCR</i>') + '</td></tr></table>' +
+    '<p>Supplier who will submit a proposal / offer with the <b>lowest calculated quotation</b> shall be selected. A copy of the following documentary requirements as prescribed in the IRR of RA12009 for ' + (lov ? 'NP-Lease of Real Property and/or Venue (Sec. 35.9)' : esc(mode[1])) + ' shall be submitted within three (3) working days upon <b>NOTIFICATION:</b></p>' +
+    '<ol class="rl">' + RFQ_REQ164[lov ? 'lov' : 'goods'].map(function (t) { return '<li>' + esc(t.replace('{y}', yr())) + '</li>'; }).join('') + '</ol>' +
+    '<div class="bx"><div class="c"><b><u>**INSTRUCTION TO SUPPLIERS**</u></b></div><ul><li>Submit your quotation using the prescribed <b>Quotation Form</b> <i>(Annex A &amp; B of the RFQ).</i></li><li>Accomplish the <b>Quotation Form</b> and do not alter the contents of the form in any way.</li><li>Non-compliance with the submission of the <b>accomplished prescribed/ standard Quotation Form</b> and <b>Documentary Requirements</b> as stated above <b>within the prescribed deadline</b> shall automatically be DISQUALIFIED.</li></ul></div>');
+  /* Annex A */
+  var spec = lov ? '*See attached Approved Technical Specifications*' : '(See attached duly Approved Technical Specifications)';
+  var rowA = items.map(function (x, i) { var pr = Number(String(x.price || '').replace(/,/g, '')) || 0, a = esc(x.desc).split(','), h = a.shift(), ds = lov || many ? esc(x.desc) : '<b>' + h + '</b>' + (a.length ? ',' + a.join(',') : '');
+    return '<tr class="it"><td class="c">' + (i + 1) + '</td><td class="c q">' + esc(x.qty) + (String(x.unit || '').length > 4 ? '<br>' : ' ') + esc(x.unit || '') + '</td><td class="n">' + (pr && !(lov && !many) ? peso(pr) : '') + '</td><td class="n">' + (pr ? peso(pr * Number(x.qty)) : '') + '</td><td class="ds' + (many ? '' : lov ? ' c one' : ' one') + '">' + ds + (many ? '' : '<div class="c sp">' + spec + '</div>') + '</td><td></td><td></td><td></td></tr>'; });
+  var lots = f.lots && f.lots.length > 1; if (lots) { var G = []; f.lots.forEach(function (l, li) { var its = items.filter(function (x) { return (Number(x.lot) || 0) === li; }); G.push('<tr class="lot"><td colspan="8"><b>LOT ' + (li + 1) + ': ' + esc(String(l.name || '').toUpperCase()) + '</b> · ABC PhP ' + peso(rfqTotal(its)) + '</td></tr>'); items.forEach(function (x, k) { if ((Number(x.lot) || 0) === li) G.push(rowA[k]); }); }); rowA = G; }
+  var W = [560, 860, 1090, 1330, 3365, 1622, 952, 1192], cg = '<colgroup>' + W.map(function (w) { return '<col style="width:' + (w / 109.71).toFixed(2) + '%">'; }).join('') + '</colgroup>';
+  var th = '<tr class="h"><th>Item<br>No.</th><th>QTY</th><th>Unit Price</th><th>Total Price</th><th>ITEM Description and Technical Specifications</th><th>STATEMENT OF COMPLIANCE<br><small>(“Comply” or “Not Comply”)</small></th><th colspan="2"><span class="so">Supplier’s Offer</span><br><i>Do not fill this out if you did not comply with the Tech Specs.</i></th></tr>' +
+    '<tr class="h"><td colspan="6">' + (many ? '<b>' + esc(T) + ' |</b><br>See Attached Duly Signed Technical Specifications' : '') + '</td><th>Unit Price</th><th>Total Price</th></tr>';
+  var tb = function (rs) { return '<table class="at">' + cg + '<tbody>' + th + rs.join('') + '</tbody></table>'; };
+  var top = '<p class="ax">“ANNEX A”</p><h1 class="r8h ln">QUOTATION FORM</h1><table class="ln5">' + ['Name of Company:', 'Address:', 'Contact Person:', 'Contact Number:', 'Official Email Address:'].map(function (l) { return '<tr><td><b>' + l + '</b></td><td class="u"></td></tr>'; }).join('') + '</table>' +
+    '<p class="af">After having carefully read and accepted the Terms and Conditions of this RFQ specified in Annex B, hereunder is our quotation/s for the item as follows:</p>';
+  var dv = esc(f.delivery || 'As scheduled') + (/upon receipt/i.test(f.delivery || '') ? '' : lov ? ' upon receipt of Contract.' : ' upon receipt of Purchase Order / Job Order Contract');
+  var total = '<tr class="tot"><td></td><td class="c q"><b>' + (many ? 'TOTAL' : '') + '</b></td><td></td><td class="n"><b>' + peso(tot) + '</b></td><td></td><td></td><td></td><td></td></tr>';
+  var end = '<table class="cp"><tr><td class="b"><b>COMPLIANCE TO THE DELIVERY PERIOD UPON RECEIPT OF THE ' + (lov ? 'CONTRACT.' : 'P.O. / J.O.') + '</b></td><td><b>Statement of Compliance</b><br>(“Comply” or “Not Comply”)</td></tr><tr><td class="d">' + dv + '</td><td></td></tr></table><p class="ce">I hereby certify to comply and deliver all the above requirements.</p>' + sig;
+  var A = [], box = hgt164(k60Lh() + '<div class="r8" id="r8m"><div>' + top + '</div>' + tb(rowA.concat(total)) + '<div>' + end + '</div></div>');
+  try { var mm = 96 / 25.4, kid = box.querySelector('#r8m').children, room = 276 * mm - box.querySelector('#r8m').getBoundingClientRect().top + box.firstChild.getBoundingClientRect().top - 58 * 96 / 72, hT = kid[0].offsetHeight + 1, hE = kid[2].offsetHeight + 12, tr = [].map.call(kid[1].rows, function (r) { return r.getBoundingClientRect().height; }), hh = tr[0] + tr[1], hr = tr.slice(2, -1), hs = tr[tr.length - 1];
+    var k = 0, used = hT + hh, cur = [], rest = hr.reduce(function (a, b) { return a + b; }, 0);
+    if (hT + hh + rest + hs + hE <= room) A = [top + tb(rowA.concat(total)) + end];
+    else { rowA.forEach(function (r, i) { if (cur.length && used + hr[i] > room) { A.push((k ? '' : top) + tb(cur)); k++; cur = []; used = 20 + hh; } cur.push(r); used += hr[i]; });
+      if (used + hs + hE <= room) A.push((k ? '<div class="nx"></div>' : top) + tb(cur.concat(total)) + end);
+      else if (cur.length > 1) { var lst = cur.pop(); A.push((k ? '<div class="nx"></div>' : top) + tb(cur)); A.push('<div class="nx"></div>' + tb([lst, total]) + end); }
+      else { A.push((k ? '<div class="nx"></div>' : top) + tb(used + hs <= room ? cur.concat(total) : cur)); A.push('<div class="nx"></div>' + (used + hs <= room ? '' : tb([total])) + end); } } }
+  catch (e) { A = [top + tb(rowA.concat(total)) + end]; } box.parentNode.removeChild(box);
+  /* Annex B */
+  var annexB = pg164('<p class="ax">“ANNEX B”</p><div class="bx tc"><div class="c"><b>TERMS AND CONDITIONS:</b></div><ol>' + RFQ_TERMS.map(function (t) { return '<li>' + t + '</li>'; }).join('') + '</ol></div><p class="dc">I hereby declare that I understand and acknowledge the terms and conditions listed.</p>' + sig);
+  return cover + page1 + A.map(pg164).join('') + annexB; };
+/* the event date of a Lease of Venue: typed once on the RFQ, prints on the cover letter and on the abstract */
+function ev164(V) { return V && V.evfrom ? per164(V.evfrom, V.evto || V.evfrom) : ''; }
+/* Settings › Signatories › RFQ contacts */
+SIGREP.push('RFQ contacts');
+setSig = (function (orig) { return function () { if (S.set.rep !== 'RFQ contacts') return orig.apply(this, arguments);
+  if (!S.set.list) { S.set.list = S.setData.sig.filter(function (x) { return x.report === 'RFQ contacts'; }).sort(function (a, b) { return a.seq - b.seq; }).map(function (x) { return { label: x.label, name: x.name, title: x.title, active: x.active }; });
+    if (!S.set.list.length) S.set.list = ['Buyer / Canvasser 1', 'Buyer / Canvasser 2', 'Head, Procurement Unit', 'Head, SBAC'].map(function (l) { return { label: l, name: '', title: '', active: true }; }); }
+  var h = orig.apply(this, arguments).replace('<span>Title</span>', '<span>Email address</span>').replace(/placeholder="Position"/g, 'placeholder="name@example.com"').replace(/placeholder="FULL NAME"/g, 'placeholder="Mr. / Ms. Full Name"');
+  var t = $('setFoot').querySelector('.muted'); if (t) t.textContent = 'Names and email addresses printed on page 1 of the RFQ and on the Lease of Venue cover letter.'; return h; }; })(setSig);
 </script>
 </body>
 </html>
