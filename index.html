@@ -993,6 +993,7 @@ function custodyOf_(r) {
   if (wait.length && !open.length) return wait[0].Fwd_At ? 'Forwarded to ' + wait[0].Back_To + ' · to receive' : 'RP · back, for ' + wait[0].Back_To;
   if (open.length) { var t = open[open.length - 1]; return t.To_Office + ' · out since ' + String(t.Released_At).slice(0, 10); }
   if (r.Status === ST.CANC) { var cx = cancelRow_(r.PR_No); if (cx && cx.ok === 'Yes' && !trOf_(r.PR_No).some(function (t) { return t.Step_Id === 'cancel' && t.Back_Kind !== 'correction'; })) return r.Processor || 'RP'; return 'End-user'; }   // v90g: cancelled PRs go back to the end-user
+  if (r.Status === ST.DONE && isLtr_((trOf_(r.PR_No).pop() || {}).Step_Id)) return 'End-user';   // v173: a letter finished after the PR
   return r.Processed_At && r.Post_Next ? r.Processor : (r.Processor || 'RP');
 }
 function setCustody_(prNo) { var r = findPR_(prNo); if (r) putRow_(TAB.reg, r._row, { Custody: custodyOf_(r) }); }
@@ -1000,6 +1001,7 @@ function msValues_(prNo, stepId) { var m = msRows_(prNo)[stepId]; return m ? jso
 function putMsDate_(r, stepId, key, date, u, at) {                       // the RP's release / receipt fills the milestone date
   if (!key || key === 'back_') return;
   if (stepId === 'spaf') { spafDate_(r, key, date, u, at); return; }
+  if (isLtr_(stepId)) { var lm = msRows_(r.PR_No)[stepId], ld = jsonOf_(lm.Data); ld[key] = date; putRow_(TAB.ms, lm._row, { Data: JSON.stringify(ld) }); return; }   // v173
   if (stepId === 'cancel') { var cm = msRows_(r.PR_No).cancel, cd = jsonOf_(cm.Data); cd[key] = date; putRow_(TAB.ms, cm._row, { Data: JSON.stringify(cd) }); return; }
   var v = msValues_(r.PR_No, stepId); v[key] = date;
   ROUTE_WRITE_ = true; try { putMilestone_(r, stepId, v, u, at); } finally { ROUTE_WRITE_ = false; }
@@ -1008,10 +1010,10 @@ function putMsDate_(r, stepId, key, date, u, at) {                       // the 
 function handToRP(token, prNo, stepId, idx, note) {
   return withLock_(function () {
     var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.');
-    var T = (TRAN[stepId] || [])[Number(idx)]; if (!T) throw new Error('These papers do not go through the RP.');
-    var post = stepId === 'coatx' || stepId === 'impl', u = post ? authPost_(token) : authProc_(token, r);
+    var lt = isLtr_(stepId) ? msRows_(prNo)[stepId] : null, T = lt ? ltrTrip_(lt) : (TRAN[stepId] || [])[Number(idx)]; if (!T || (lt && Number(idx))) throw new Error('These papers do not go through the RP.');
+    var post = stepId === 'coatx' || stepId === 'impl' || (!!lt && jsonOf_(lt.Data).lane === 'post'), u = post ? authPost_(token) : authProc_(token, r);
     if (trOf_(prNo).some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === Number(idx) && t.State !== 'done'; })) throw new Error(T.doc + ' is already with the RP or out.');
-    routeReady_(r, stepId, idx);
+    if (lt) ltrReady_(r, stepId, lt); else routeReady_(r, stepId, idx);
     if (T.docFt && msValues_(prNo, stepId).kind === 'ft') T = Object.assign({}, T, { doc: T.docFt });
     var at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -1027,7 +1029,7 @@ function docsOut(token) {
   var reg = {}; rows_(TAB.reg).forEach(function (r) { reg[r.PR_No] = r; });
   var since = Utilities.formatDate(new Date(Date.now() - 45 * 864e5), TZ, 'yyyy-MM-dd');
   return rows_(TAB.tr).filter(function (t) { return t.State !== 'done' || (t.Back_To && !t.Picked_At) || String(t.Back_At || t.Released_At || t.Handed_At || '').slice(0, 10) >= since; }).map(function (t) {
-    var r = reg[t.PR_No] || {}, T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {};
+    var r = reg[t.PR_No] || {}, T = tranOf_(t.Step_Id)[Number(t.Idx)] || {};
     var st = t.State !== 'done' ? t.State : (t.Back_To && !t.Picked_At ? (t.Fwd_At ? 'fwd' : 'backwait') : 'done');
     return { id: t.Id, pr: t.PR_No, step: t.Step_Id, doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '',
              backAt: t.Back_At || '', backBy: t.Back_By || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '',
@@ -1057,7 +1059,7 @@ function relOne_(u, id, date, releasedTo, note) {
     var t = rows_(trTab_()).filter(function (x) { return x.Id === id; })[0];
     if (!t || t.State !== 'rp') throw new Error('Those papers are not waiting for release.');
     date = String(date || today_()).slice(0, 10); okDate_(date, 'Date released');
-    var T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
+    var T = tranOf_(t.Step_Id)[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     if (T.out) putMsDate_(r, t.Step_Id, T.out, date, u, at);
     putRow_(TAB.tr, t._row, { Released_At: date, Released_To: String(releasedTo || '').trim().slice(0, 120), Released_By: u.name, State: T.back ? 'out' : 'done', Rel_Note: note });
@@ -1080,7 +1082,7 @@ function backOne_(u, id, date, note, correction) {
     var t = rows_(trTab_()).filter(function (x) { return x.Id === id; })[0];
     if (!t || t.State !== 'out') throw new Error('Those papers are not out.');
     date = String(date || today_()).slice(0, 10); okDate_(date, 'Date received back');
-    var T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
+    var T = tranOf_(t.Step_Id)[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_();
     note = String(note || '').replace(/\s+/g, ' ').trim().slice(0, 200);
     if (correction && !note) throw new Error('Write the reason it was returned for correction.');
     if (date < String(t.Released_At || '').slice(0, 10)) throw new Error('The papers cannot be back before they were released (' + String(t.Released_At).slice(0, 10) + ').');
@@ -1147,7 +1149,7 @@ function full_(r) {
     cx: [ST.ACK, ST.PROC].indexOf(r.Status) >= 0 ? { late: cancelWhy_(r), out: cancelOut_(r.PR_No) } : null, rpvOld: rpvOld_(r.PR_No),
     memo: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 || cancelRow_(r.PR_No) ? memoNames_(r) : null,
     tr: tab_(TAB.tr) ? trOf_(r.PR_No).map(function (t) { return { id: t.Id, step: t.Step_Id, idx: Number(t.Idx), doc: t.Document, to: t.To_Office, by: t.Handed_By, handed: t.Handed_At, released: t.Released_At, relTo: t.Released_To, relBy: t.Released_By || '', back: t.Back_At, backBy: t.Back_By || '', backTo: t.Back_To || '', picked: t.Picked_At || '', pickedBy: t.Picked_By || '', pickedHow: t.Picked_How || '', state: t.State, rpGot: t.RP_Got_At || '', note: t.Note || '', relNote: t.Rel_Note || '', backNote: t.Back_Note || '', backKind: t.Back_Kind || '', fwd: t.Fwd_At || '', fwdBy: t.Fwd_By || '', paper: paperOf157_(r.PR_No)[t.Id] || null }; }) : [],
-    tran: tran167_(r), r157: rules157_(r), g167: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 ? map167_(r, msState_(r)) : null, ev167: templateOf_(r.Mode) === 'lov' ? msValues_(r.PR_No, 'rfql').evfrom || '' : '', tv160: tv160_(r),
+    ltr: ltrOf_(r), tran: ltrTran_(r, tran167_(r)), r157: rules157_(r), g167: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 ? map167_(r, msState_(r)) : null, ev167: templateOf_(r.Mode) === 'lov' ? msValues_(r.PR_No, 'rfql').evfrom || '' : '', tv160: tv160_(r),
     rfqForm: rfqFormOf_(r.PR_No),
     canvass: canvassInfo_(r),
     spaf: spafOf_(r.PR_No),
@@ -2280,14 +2282,14 @@ function msState_(r) {
     }
     var prior = priorDone_(row) || (!!row && !!r.Processed_At && (st.lane || 'proc') === 'proc' && !(st.id === 'realign' && String(r.Processed_At) >= '2027-01-02'));
     var fl = FL[st.id] || null; if (fl) prior = fl.s === 're' ? fl.kind !== 'paper' : fl.s === 'check' || priorDone_(row);   // v157
-    var done = applicable && isDone_(st, v, prior) && legsDone_(TRR, st.id, prior, r), full = done;
+    var done = applicable && isDone_(st, v, prior) && legsDone_(TRR, st.id, prior, r), ltrN = applicable && !prior && (!fl || fl.s === 'later') ? ltrNeed_(r, st.id, rows) : []; if (ltrN.length) done = false; var full = done;
     if (fl && fl.s === 'later' && done) fl = null;
     if (fl) done = applicable && fl.s === 'na';
     /* no SNOD / SNOSS, no memos: they follow it, unless they are finished, reopened or already with the RP */
     if (st.id === 'endorse' && memosNa_ && applicable && !done && (!fl || fl.s === 'later') && !TRR.some(function (t) { return t.Step_Id === 'endorse'; })) { fl = { s: 'na', auto: 1, why: 'SNOD / SNOSS is Not applicable: ' + memosNa_.why, by: memosNa_.by, at: memosNa_.at }; done = true; }
     if (done && !doneAt && st.doc) doneAt = startedAt;
     return { id: st.id, name: st.name, stage: st.stage, fields: st.fields, doc: st.doc, series: st.series, copy: st.copy, note: st.note, tag: st.tag, lane: st.lane || 'proc',
-             values: v, docNo: docNo, docNo2: v.control2 || '', applicable: applicable, done: done, startedAt: startedAt, doneAt: doneAt, flag: fl ? { s: fl.s, auto: fl.auto || 0, kind: fl.kind || '', why: fl.why || '', by: fl.by || '', at: fl.at || '', chg: fl.chg || '', full: full } : null };
+             values: v, docNo: docNo, docNo2: v.control2 || '', applicable: applicable, done: done, ltrNeed: done ? [] : ltrN, startedAt: startedAt, doneAt: doneAt, flag: fl ? { s: fl.s, auto: fl.auto || 0, kind: fl.kind || '', why: fl.why || '', by: fl.by || '', at: fl.at || '', chg: fl.chg || '', full: full } : null };
   });
 }
 /* Keeps Next_Step / Step_Since on the register, and finishes the PR when every applicable milestone is done.
@@ -2313,7 +2315,7 @@ function refreshNext_(r, at, extra) {
     var cur = mineO[0], v = cur.values || {};
     var filled = cur.fields.some(function (f) { return f.type !== 'auto' && f.type !== 'calc' && v[f.key] !== undefined && String(v[f.key]).trim() !== ''; });
     var miss = cur.fields.filter(function (f) { return f.type !== 'auto' && !optional_(f) && fieldOn_(f, v) && (v[f.key] === undefined || String(v[f.key]).trim() === ''); })[0];
-    if (filled && miss && !wc) wait = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, '');
+    if (filled && miss && !wc) wait = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, ''); else if (filled && !wc && (cur.ltrNeed || []).length) wait = 'Letter: ' + cur.ltrNeed[0];
   }
   if (next !== r.Next_Step) { o.Next_Step = next; o.Step_Since = at; }
   if (wait !== String(r.Waiting_For || '')) o.Waiting_For = wait;
@@ -2569,7 +2571,7 @@ function putMilestone_(r, stepId, values, u, at) {
     var probe = msState_(r);                                          // done flag for this row after the change
     var v2 = Object.assign({}, clean); if (docNo) v2.control = docNo; if (docNo2) v2.control2 = docNo2;
     if (stepId === 'vstore' || stepId === 'apr' || stepId === 'realign') { var pv = probe.filter(function (x) { return x.id === stepId; })[0]; if (pv) ['notavail', 'covered', 'count'].forEach(function (k) { if (pv.values[k] !== undefined && v2[k] === undefined) v2[k] = pv.values[k]; }); if (stepId === 'vstore' && clean.items && clean.avail) { v2.notavail = String(Number(clean.items) - Number(clean.avail)); } }
-    var prior = priorDone_(rowsP[stepId]), isDone = isDone_(st, v2, prior) && (prior || ROUTED_.indexOf(stepId) < 0 || legs167_(r, stepId).every(function (T, i) { return trS.some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; }); }));   // v153: typed dates alone never finish a routed step
+    var prior = priorDone_(rowsP[stepId]), isDone = isDone_(st, v2, prior) && (prior || !ltrNeed_(r, stepId).length) && (prior || ROUTED_.indexOf(stepId) < 0 || legs167_(r, stepId).every(function (T, i) { return trS.some(function (t) { return t.Step_Id === stepId && Number(t.Idx) === i; }); }));   // v153: typed dates alone never finish a routed step
     rec2.Done = isDone ? 'Yes' : 'No';
     rec2.Done_At = isDone ? (row && row.Done === 'Yes' ? row.Done_At : at) : '';
     if (row && row._row) putRow_(TAB.ms, row._row, rec2); else { if (row && row.Started_At) rec2.Started_At = row.Started_At; addRow_(TAB.ms, rec2); }
@@ -4456,7 +4458,7 @@ function getInbox(token) {
   return { items: items, unread: items.filter(function (x) { return x.unread; }).length, needs: items.filter(function (x) { return x.needs; }).length };
 }
 /* ---------- the incoming / outgoing logbook (formal record only) ---------- */
-function lbParse_(d) { var m = /^(.*?) (from|to) (.*?)(?: · (.*))?$/.exec(String(d || '')); return m ? { doc: m[1], dir: m[2], who: m[3], rest: m[4] || '' } : { doc: '', dir: '', who: '', rest: String(d || '') }; }
+function lbParse_(d) { var m = /^((?:Letter “[^”]*”)?.*?) (from|to) (.*?)(?: · (.*))?$/.exec(String(d || '')); return m ? { doc: m[1], dir: m[2], who: m[3], rest: m[4] || '' } : { doc: '', dir: '', who: '', rest: String(d || '') }; }
 function getLogbook(token, who, period, dir) {
   var u = auth_(token); who = String(who || '');
   if (!seesAll_(u.roles)) who = u.name;          // each person sees their own logbook; Supervisor / Admin see anyone or the whole unit
@@ -4500,7 +4502,7 @@ function fixTrDate(token, id, kind, date) {
   return withLock_(function () {
     var u = auth_(token, true); date = String(date || '').slice(0, 10); okDate_(date, 'Date');
     var t = rows_(trTab_()).filter(function (x) { return x.Id === id; })[0]; if (!t) throw new Error('Those papers were not found.');
-    var T = (TRAN[t.Step_Id] || [])[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_(), col, old, mkey;
+    var T = tranOf_(t.Step_Id)[Number(t.Idx)] || {}, r = findPR_(t.PR_No), at = now_(), col, old, mkey;
     if (kind === 'rel') { if (!t.Released_At) throw new Error('These papers were not released yet.'); col = 'Released_At'; old = t.Released_At; mkey = T.out; }
     else if (kind === 'back') { if (!t.Back_At) throw new Error('These papers are not back yet.'); col = 'Back_At'; old = t.Back_At; mkey = T.back; }
     else throw new Error('Only the release date or the date received back can be fixed.');
@@ -4846,6 +4848,146 @@ function routeReady_(r, stepId, idx) {
 /* post-procurement starts only after the turnover is received (PRs processed before the turnover step existed keep the old way) */
 function turnoverIn_(r) { var j = jturnOf_(r.PR_No); if (j ? !j.receivedAt : String(r.Processed_At || '').slice(0, 10) >= '2026-12-20') throw new Error('Receive the turnover from the processor first.'); }
 var ROUTE_WRITE_ = false;
+/* ============ v173: letters made by the Admin or a Supervisor, tied to a milestone (approved 2 Jan 2027) ============
+   Templates are kept in the sheet "Letters" (made when the admin next opens KAIROS). A letter written on a PR is one PR_Milestones row, Step_Id "ltr-...",
+   so nothing needs a new column. Every letter is routed through the RP; the result opens only after the papers are received back. */
+TAB.ltr = 'Letters';
+HEAD.ltr = ['Id', 'Name', 'Mode', 'Step', 'Required', 'Data', 'Active', 'By', 'At', 'Updated_By', 'Updated_At', 'Rev'];
+SERIES.LTR = { re: /^LTR-NCR-(\d{2})-(\d{4})$/, make: function (k, n) { return 'LTR-NCR-' + k + '-' + pad_(n, 4); }, key: function (d) { return d.slice(2, 4); }, note: 'Last letter number. Resets every year. Only the app changes this.' };
+var LTR_MODES_ = [['svp', 'SVP'], ['da', 'Direct Acquisition'], ['dc', 'Direct Contracting'], ['lov', 'Lease of Venue'], ['dbm', 'PS-DBM']];
+/* who a letter can be for or from: position, and the office that holds the paper for signature */
+var LTR_WHO_ = { hope: ['Head of the Procuring Entity', 'OVP'], bac: ['BAC Chairperson', 'BAC Chair'], sbac: ['Head, SBAC', 'SBAC'], pu: ['Head, Procurement Unit', 'Head, Procurement Unit'], msd: ['Head, Management Services Division', 'MSD'], legal: ['Head, Legal Office', 'Legal Office'], coa: ['Audit Team Leader, COA', 'COA'], eu: ['End-user head', 'End-user'], sup: ['Supplier', 'Supplier'], type: ['', ''] };
+function isLtr_(id) { return /^ltr-/.test(String(id || '')); }
+function ltrTx_(v, n) { return String(v == null ? '' : v).replace(/\r/g, '').trim().slice(0, n); }
+function ltrRows_() { return tab_(TAB.ltr) ? rowsRO_(TAB.ltr).filter(function (r) { return r.Id; }).map(function (r) { return ({ id: String(r.Id), name: String(r.Name || ''), mode: String(r.Mode || ''), step: String(r.Step || ''), req: isYes_(r.Required) ? 1 : 0, on: isYes_(r.Active) ? 1 : 0, rev: Number(r.Rev) || 1, by: String(r.Updated_By || r.By || ''), at: String(r.Updated_At || r.At || ''), d: jsonOf_(r.Data) }); }) : []; }
+function ltrSteps_(tpl) {
+  var base = msList_(tpl), td = today_(), vs = stepVersions_(tpl).filter(function (v) { return v.effective <= td; });
+  base = vs.length ? applyVersion_(base, vs[vs.length - 1].rows) : base; if (tpl === 'lov') base = lov167_(base);
+  return base.map(function (x) { return [x.id, x.name]; });
+}
+function ltrModes_() {
+  var M = LTR_MODES_.map(function (m) { return { k: m[0], name: m[1], steps: ltrSteps_(m[0]) }; });
+  return [{ k: 'all', name: 'All modes', steps: M[0].steps.filter(function (s) { return M.every(function (m) { return m.steps.some(function (z) { return z[0] === s[0]; }); }); }) }].concat(M);
+}
+function getLetters(token) { var u = auth_(token); return { ready: !!tab_(TAB.ltr), can: seesAll_(u.roles), admin: isAdmin_(u.roles), off: officials_(), modes: ltrModes_(), rows: ltrRows_() }; }
+function ltrPerson_(o, label, blank) {
+  o = o || {}; var k = String(o.k || ''); if (!k && blank) return { k: '' };
+  if (!LTR_WHO_[k]) throw new Error('Choose ' + label + '.');
+  var out = { k: k }; if (k === 'type') { out.n = ltrTx_(o.n, 120); out.t = ltrTx_(o.t, 200); if (!out.n) throw new Error('Type the name for ' + label + '.'); }
+  return out;
+}
+function ltrBody_(o) {
+  var c = { to: ltrPerson_(o.to, 'To'), thru: ltrPerson_(o.thru, 'Thru', 1), from: ltrPerson_(o.from, 'From'), subj: ltrTx_(o.subj, 300), body: ltrTx_(o.body, 8000), att: ltrTx_(o.att, 1500) };
+  if (c.thru.k === 'sup' || c.from.k === 'sup') throw new Error('The supplier can only be the addressee.');
+  if (!c.subj) throw new Error('Type the subject.'); if (!c.body) throw new Error('Type the letter.');
+  return c;
+}
+function saveLetter(token, rec) {
+  var u = auth_(token); rec = rec || {}; if (!seesAll_(u.roles)) throw new Error('Letters are added and edited by the admin or a supervisor.');
+  return withLock_(function () {
+    if (!tab_(TAB.ltr)) throw new Error('The letters are not ready yet. Ask the admin to open KAIROS once, then try again.');
+    var cur = rec.id ? rows_(TAB.ltr).filter(function (r) { return r.Id === rec.id; })[0] : null, at = now_();
+    if (rec.id && !cur) throw new Error('That letter was not found.');
+    if (cur && (Number(cur.Rev) || 1) !== Number(rec.rev)) throw new Error('Someone else changed this letter while you had it open. Close the window and open it again.');
+    var name = ltrTx_(rec.name, 100).replace(/\s+/g, ' ').replace(/[“”]/g, '').replace(/ · /g, ' - '); if (!name) throw new Error('Type the letter name.');
+    if (ltrRows_().some(function (t) { return t.id !== rec.id && t.name.toLowerCase() === name.toLowerCase(); })) throw new Error('There is already a letter named “' + name + '”.');
+    var c = ltrBody_(rec), M = ltrModes_().filter(function (m) { return m.k === rec.mode; })[0]; if (!M) throw new Error('Choose the procurement mode.');
+    var same = cur && cur.Mode === rec.mode && cur.Step === rec.step;
+    if (rec.step !== 'any' && !same && !M.steps.some(function (s) { return s[0] === rec.step; })) throw new Error('Choose the milestone where it is needed.');
+    var req = rec.req && rec.step !== 'any' && rec.step !== 'spaf';
+    var row = { Name: name, Mode: rec.mode, Step: rec.step, Required: req ? 'Yes' : 'No', Data: JSON.stringify(c), Updated_By: u.name, Updated_At: at }, id = rec.id;
+    if (cur) { row.Rev = (Number(cur.Rev) || 1) + 1; putRow_(TAB.ltr, cur._row, row); }
+    else { id = 'L' + newToken_().replace(/[^A-Za-z0-9]/g, '').slice(0, 8); addRow_(TAB.ltr, Object.assign({ Id: id, Active: 'Yes', By: u.name, At: at, Rev: 1 }, row)); }
+    var o = getLetters(token); o.saved = id; return o;
+  });
+}
+function switchLetter(token, id, on, rev) {
+  var u = auth_(token); if (!seesAll_(u.roles)) throw new Error('Letters are added and edited by the admin or a supervisor.');
+  return withLock_(function () {
+    var cur = tab_(TAB.ltr) && rows_(TAB.ltr).filter(function (r) { return r.Id === id; })[0]; if (!cur) throw new Error('That letter was not found.');
+    if ((Number(cur.Rev) || 1) !== Number(rev)) throw new Error('Someone else changed this letter. Please try again.');
+    putRow_(TAB.ltr, cur._row, { Active: on ? 'Yes' : 'No', Updated_By: u.name, Updated_At: now_(), Rev: (Number(cur.Rev) || 1) + 1 });
+    return getLetters(token);
+  });
+}
+
+/* ---------- on a PR ---------- */
+function ltrOn_(r) { var tpl = templateOf_(r.Mode); return ltrRows_().filter(function (t) { return t.on && (t.mode === 'all' || t.mode === tpl); }); }
+function ltrBack_(TR, id) { var t = TR.filter(function (z) { return z.Step_Id === id; }).pop(); return !!t && t.State === 'done' && !!t.Picked_At && t.Back_Kind !== 'correction'; }
+/* the wording is locked from the moment the letter is handed to the RP; a return for correction opens it again */
+function ltrLocked_(TR, id) { var t = TR.filter(function (z) { return z.Step_Id === id; }).pop(); return !!t && !(t.State === 'done' && t.Back_Kind === 'correction' && t.Picked_At); }
+function ltrDone_(m) { return !!m && m.Done === 'Yes'; }
+/* required letters of this step that are not completed yet */
+function ltrNeed_(r, stepId, rows) {
+  if (stepId === 'spaf') return []; rows = rows || msRows_(r.PR_No);
+  return ltrOn_(r).filter(function (t) { return t.req && t.step === stepId && !Object.keys(rows).some(function (k) { return isLtr_(k) && ltrDone_(rows[k]) && jsonOf_(rows[k].Data).tid === t.id; }); }).map(function (t) { return t.name; });
+}
+function ltrTrip_(m) { var v = jsonOf_(m.Data), f = v.from || {}; return { doc: 'Letter “' + String(m.Step || '') + '”', to: (LTR_WHO_[f.k] || [])[1] || String(f.t || f.n || 'Signatory').replace(/[()·]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80), out: 'out', back: 'back', need: [] }; }
+function tranOf_(id) { return TRAN[id] || (isLtr_(id) ? [{ doc: 'Letter', to: '', out: 'out', back: 'back', need: [] }] : []); }
+function ltrOf_(r) {
+  var rows = msRows_(r.PR_No), TR = trOf_(r.PR_No), out = [];
+  Object.keys(rows).forEach(function (k) { if (!isLtr_(k)) return; var m = rows[k], v = jsonOf_(m.Data); out.push({ id: k, no: m.Doc_No || '', name: m.Step || '', tid: v.tid || '', step: v.step || 'any', lane: v.lane || 'proc', req: v.req ? 1 : 0, v: v, done: ltrDone_(m), back: ltrBack_(TR, k), lock: ltrLocked_(TR, k), doneAt: m.Done_At || '' }); });
+  return { list: out.sort(function (a, b) { return a.no < b.no ? -1 : 1; }), tpl: [ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) >= 0 ? ltrOn_(r) : [] };
+}
+function ltrTran_(r, T) { var rows = msRows_(r.PR_No), o = null; Object.keys(rows).forEach(function (k) { if (isLtr_(k)) { o = o || Object.assign({}, T); o[k] = [ltrTrip_(rows[k])]; } }); return o || T; }
+function ltrAuth_(token, r, lane) { return lane === 'post' ? authPost_(token) : authProc_(token, r); }
+function ltrOpen_(r) { if ([ST.ACK, ST.PROC, ST.DONE].indexOf(r.Status) < 0) throw new Error('Letters are written on PRs in process (status: ' + r.Status + ').'); if (jsonOf_((msRows_(r.PR_No).spaf || {}).Data).waitCancel) throw new Error('This procurement is being cancelled.'); }
+/* names as they stand today; they are kept with the letter, so a later change in Master data does not alter a signed letter */
+function ltrName_(r, o) {
+  var k = o.k, x = { k: k, n: o.n || '', t: o.t || '' }; if (!k || k === 'type') return x; x.n = ''; x.t = LTR_WHO_[k][0];
+  if (k === 'eu') { var h = (memoNames_(r) || {}).head; x.t = 'Head, ' + (r.End_User || 'End-user'); if (h && h.name) { x.n = h.name; if (h.title) x.t = h.title; } }
+  else if (k === 'sup') { x.t = ''; }
+  else { var z = officials_()[k]; if (z) { x.n = z.name; x.t = z.title || x.t; } }
+  return x;
+}
+function saveLetterPR(token, prNo, id, tid, o) {
+  return withLock_(function () {
+    var r = findPR_(prNo); if (!r) throw new Error('PR ' + prNo + ' was not found.'); ltrOpen_(r); o = o || {};
+    var rows = msRows_(prNo), m = id ? rows[id] : null, at = now_(), td = today_(), u, v, T = null, lane;
+    if (id && (!isLtr_(id) || !m)) throw new Error('That letter was not found on this PR.');
+    if (!m) {
+      if (r.Status === ST.DONE) throw new Error('This PR is already completed.');
+      T = ltrOn_(r).filter(function (t) { return t.id === tid; })[0]; if (!T) throw new Error('This letter is switched off or is not for this PR.');
+      var st = msListFor_(r).filter(function (x) { return x.id === T.step; })[0]; if (T.step !== 'any' && !st) throw new Error('This milestone is not part of the ' + r.Mode + ' process.');
+      lane = st ? (st.lane === 'post' ? 'post' : 'proc') : o.lane === 'post' ? 'post' : 'proc'; u = ltrAuth_(token, r, lane);
+      if (lane === 'post') { if (!r.Processed_At) throw new Error('Post-procurement starts once the PO / JO or contract is conformed.'); turnoverIn_(r); }
+      if (T.step !== 'any' && Object.keys(rows).some(function (k) { return isLtr_(k) && jsonOf_(rows[k].Data).tid === T.id; })) throw new Error('This letter was already written on this PR. Open it instead.');
+      v = { tid: T.id, step: T.step, lane: lane, req: T.req };
+    } else { v = jsonOf_(m.Data); lane = v.lane || 'proc'; u = ltrAuth_(token, r, lane); }
+    if (r.Status === ST.ACK) { putRow_(TAB.reg, r._row, { Status: ST.PROC, Custody: r.Processor, Routing_Slip: r.Routing_Slip || at, Updated_By: u.name, Updated_At: at }); log_(u.name, prNo, 'Procurement started', 'first letter saved'); r = findPR_(prNo); }
+    var TR = trOf_(prNo), lock = !!m && ltrLocked_(TR, id), was = JSON.stringify(v);
+    if (m && ltrDone_(m)) throw new Error('This letter is already completed.');
+    if (m && Number(o.rev || 0) !== Number(v.rev || 0) && !o.over) throw new Error('SAMELTR' + String(m.By || ''));   // two people in the same letter: the screen asks first
+    if (!lock) {
+      var c = ltrBody_(o); v.date = ltrTx_(o.date, 10); if (!v.date) throw new Error('Type the date of the letter.'); okDate_(v.date, 'Date of the letter'); if (v.date > td) throw new Error('The date of the letter cannot be in the future.');
+      ['to', 'thru', 'from'].forEach(function (k) { v[k] = ltrName_(r, c[k]); }); v.subj = c.subj; v.body = c.body; v.att = c.att;
+      if (v.to.k === 'sup') { v.to.n = ltrTx_((o.to || {}).n, 200); v.to.t = ltrTx_((o.to || {}).t, 400); }
+    }
+    if (m && ltrBack_(TR, id)) {
+      v.sent = ltrTx_(o.sent, 10); v.how = ['By hand, through the RP', 'Email', 'Courier'].indexOf(o.how) >= 0 ? o.how : ''; v.recv = ltrTx_(o.recv, 120); v.rcopy = ltrTx_(o.rcopy, 300); v.rcopyUrl = ltrTx_(o.rcopyUrl, 500);
+      if (v.sent) { okDate_(v.sent, 'Date sent'); if (v.sent > td) throw new Error('The date sent cannot be in the future.'); if (v.back && v.sent < v.back) throw new Error('The letter cannot be sent before it came back signed (' + v.back + ').'); }
+    }
+    if (JSON.stringify(v) !== was) v.rev = Number(v.rev || 0) + 1;
+    var done = !!m && ltrBack_(TR, id) && !!v.sent && !!v.how && !!v.recv, no = m ? m.Doc_No : takeSeries_('LTR', SERIES.LTR.key(v.date), SERIES.LTR), name = m ? m.Step : T.name;
+    var row = { PR_No: prNo, Step: name, Doc_No: no, Data: JSON.stringify(v), Done: done ? 'Yes' : 'No', Done_At: done ? at : '', By: u.name, At: at };
+    if (m) putRow_(TAB.ms, m._row, row); else { id = 'ltr-' + no.slice(8); addRow_(TAB.ms, Object.assign({ Step_Id: id, Started_At: at }, row)); }
+    if (!m || done || JSON.stringify(v) !== was) log_(u.name, prNo, 'Letter ' + (done ? 'completed' : m ? 'saved' : 'prepared'), no + ' · ' + name + (done ? ' · sent ' + v.sent + ' (' + v.how + '), received by ' + v.recv : ''));
+    if (done) ltrSettle_(r, v.step, u, at);
+    var R = full_(refreshNext_(findPR_(prNo), at, { Updated_By: u.name, Updated_At: at })); R.ltrId = id; return R;
+  });
+}
+/* the milestone was only waiting for this letter: it is finished now */
+function ltrSettle_(r, step, u, at) {
+  if (!step || step === 'any') return; var x = msState_(r).filter(function (y) { return y.id === step; })[0], m = msRows_(r.PR_No)[step];
+  var TR = trOf_(r.PR_No), out = ROUTED_.indexOf(step) < 0 || legs167_(r, step).every(function (T, i) { return TR.some(function (t) { return t.Step_Id === step && Number(t.Idx) === i; }); });
+  if (x && m && m.Step_Id && x.applicable && !x.ltrNeed.length && m.Done !== 'Yes' && !x.flag && out && isDone_(x, x.values, false)) { putRow_(TAB.ms, m._row, { Done: 'Yes', Done_At: at }); log_(u.name, r.PR_No, x.name + ' completed', 'Its required letter is completed'); settle157_(r.PR_No, [step], u, at); }
+}
+/* may this letter go out to the RP now? */
+function ltrReady_(r, id, m) {
+  ltrOpen_(r); if (ltrDone_(m)) throw new Error('This letter is already completed.');
+  if (ltrLocked_(trOf_(r.PR_No), id)) throw new Error('This letter was already routed.');
+  if (jsonOf_(m.Data).lane === 'post') turnoverIn_(r);
+}
 /* ---------- Incidents and Risks: saving rules. One sheet of its own. The PR column is Ref_PR (not PR_No), so entries are kept apart from the PRs.
    The sheet and its column names are made when the admin next opens KAIROS (kfbPrepare_). Entries are never deleted. ---------- */
 TAB.inc = 'Incidents';
@@ -5255,7 +5397,7 @@ function map167_(r, L) { var M = {}, tr = trOf_(r.PR_No);
     if (o.after.length && !o.at) { o.g = 'wait'; return; }
     /* the form is partly filled and the rest comes from someone else */
     var miss = own.filter(function (f) { return !optional_(f) && fieldOn_(f, v) && String(v[f.key] == null ? '' : v[f.key]).trim() === ''; })[0];
-    if (!o.pick && filled && miss && !(o.ready && !n && !o.hold.length)) o.w = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, ''); });
+    if (!o.pick && filled && miss && !(o.ready && !n && !o.hold.length)) o.w = miss.label.replace(/^Date /, '').replace(/ \(.*\)$/, ''); else if (!o.pick && filled && !miss && (x.ltrNeed || []).length && (!T.length || o.sent)) o.w = 'Letter: ' + x.ltrNeed[0]; });
   /* the turnover is a step too (PRs processed before it existed have none) */
   if (L.some(function (x) { return x.applicable && x.lane === 'post'; }) && !(r.Processed_At && String(r.Processed_At).slice(0, 10) < '2026-12-20' && !jturnOf_(r.PR_No))) { var j = jturnOf_(r.PR_No), last = ms157_(L, 'issue') || ms157_(L, 'order');
     M.turn = { g: j && j.receivedAt ? 'done' : j && j.handedAt ? 'out' : r.Processed_At ? 'now' : 'wait', to: 'Post-procurement', after: r.Processed_At ? [] : [last && !last.done ? last.name : 'the procurement steps'], hold: [], at: j && j.handedAt && !j.receivedAt ? 'Post-procurement' : '', since: (j && j.handedAt) || '' }; }
@@ -5386,7 +5528,7 @@ function kfbStartFresh(token, confirmText) {
 }
 
 
-    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getIncidents:getIncidents,saveIncident:saveIncident,getSavedReports:getSavedReports,saveSavedReport:saveSavedReport,removeSavedReport:removeSavedReport,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
+    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getLetters:getLetters,saveLetter:saveLetter,switchLetter:switchLetter,saveLetterPR:saveLetterPR,getIncidents:getIncidents,saveIncident:saveIncident,getSavedReports:getSavedReports,saveSavedReport:saveSavedReport,removeSavedReport:removeSavedReport,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -20778,7 +20920,7 @@ body.d9full #lkDock{max-height:38%;margin:0 12px 8px}
       return '<button type="button" data-mdt="' + k + '"' + (k === t ? ' aria-current="page"' : '') + '><span>' + esc(nameOf(k)) + '</span>' + (n ? '<i class="d9n">' + n + '</i>' : '') + '</button>'; }).join(''); }).join('') + '</nav>' +
       '<div class="d9work"><select class="d9pick" data-mdsheet aria-label="Master data sheet">' + GROUPS.map(function (g) { return '<optgroup label="' + g[0] + '">' + g[1].map(function (k) { var n = count(k);
         return '<option value="' + k + '"' + (k === t ? ' selected' : '') + '>' + esc(nameOf(k)) + (n ? ' (' + n + ' ⚠)' : '') + '</option>'; }).join('') + '</optgroup>'; }).join('') + '</select>';
-    if (ltr) html += '<div class="d9head"><h1>Letter templates · Endorsement to the Legal Office</h1><div class="d9acts"><button type="button" class="btn primary" data-mdltr' + (D9.ltr ? '' : ' disabled') + '>Save</button></div></div><div class="d9ltr k62w"></div></div>';
+    if (ltr) html += '<div class="d9head"><h1>Letter templates</h1><p>Master data. A saved letter appears on every PR at the milestone you choose.</p></div><div class="d9ltr l173"></div></div>';
     else html += '<div class="d9head"><h1>' + esc(nameOf(t)) + '</h1><p>Master data · Admin only. ' + esc(MD_HINT[t]) + '</p><div class="d9acts"></div></div><div class="d9tools"></div><div class="d9att"></div><div class="d9list"></div><div class="d9total"></div><div id="mdDock" hidden></div></div>';
     view.innerHTML = html; view.dataset.tab = t;
     if (ltr) drawLtr();
@@ -20817,17 +20959,7 @@ body.d9full #lkDock{max-height:38%;margin:0 12px 8px}
     if (keepFocus && !keep) { var s = $('mdQ'); if (s) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); } }
   };
   /* Letter templates as a sheet: the same fields and the same saving as its window had */
-  function drawLtr() {
-    var box = q('.d9ltr'), t = D9.ltr;
-    if (!t) { box.innerHTML = '<div class="d9empty">Loading…</div>'; call('getLetterTpl', S.token, 'legal').then(function (x) { D9.ltr = x || {}; if (S.view === 'md' && MD.tab === 'ltr') shell(); }).catch(function (e) { var b = q('.d9ltr'); if (b) b.innerHTML = '<div class="d9empty d9b">' + esc(e.message) + '</div>'; }); return; }
-    var inp = function (id, v, ph) { return '<input id="' + id + '" value="' + esc(v) + '" style="width:100%"' + (ph ? ' placeholder="' + ph + '"' : '') + '>'; };
-    box.innerHTML = '<div class="k62g">' + k62Row('FOR · name', inp('k67fn', t.forName || '', '[NAME]')) + k62Row('FOR · position', inp('k67ft', t.forTitle || 'Head, Legal Office, PRO NCR')) +
-      k62Row('THRU · name', inp('k67tn', t.thruName || '', 'optional')) + k62Row('THRU · position', inp('k67tt', t.thruTitle || '', 'optional')) +
-      k62Row('SUBJECT', inp('k67su', t.subject || 'Review of Procurement Documents and Draft Contract – {PROJECT}')) +
-      k62Row('Letter body', '<textarea id="k67bo" style="width:100%;height:190px">' + esc(t.body || 'Respectfully endorsed for review are the procurement documents and the draft contract for the {PROJECT} (PR No. {PR_NO}) with {VENUE} in the amount of {AMOUNT_WORDS} ({AMOUNT}).\n\nFor your review and issuance of the legal clearance. Thank you.') + '</textarea><div class="k62cap">A blank line starts a new paragraph. Fills in by itself: ' + K67_PH.join(' ') + '</div>') +
-      k62Row('Attachments', '<textarea id="k67at" style="width:100%;height:60px">' + esc(t.att || 'Procurement documents\nDraft contract') + '</textarea><div class="k62cap">One per line</div>') +
-      '</div><div class="k62cap">Used by Print ▾ in the Legal review milestone (Lease of Venue)</div>';
-  }
+  function drawLtr() { L173.mount(q('.d9ltr')); }   // v173: all letters, not only the Legal one
   var ltrVals = function () { return { forName: $('k67fn').value, forTitle: $('k67ft').value, thruName: $('k67tn').value, thruTitle: $('k67tt').value, subject: $('k67su').value, body: $('k67bo').value, att: $('k67at').value }; };
   var askLtr = function () { return ask({ tone: 'a', icon: 'warn', title: 'Leave without saving?', sub: 'Your changes to the letter template are not saved yet.', ok: 'Leave without saving', cancel: 'Go back' }).then(function (y) { if (y) { D9.ltrDirty = false; D9.ltr = null; } return !!y; }); };
   function toSheet(k) {
@@ -20852,7 +20984,7 @@ body.d9full #lkDock{max-height:38%;margin:0 12px 8px}
       call('moveCheckItem', S.token, r.key, dir).then(mdGot).catch(fail("Couldn't move it")); }
   });
   view.addEventListener('dblclick', function (e) { var tr = e.target.closest('tr.d9r'); if (!tr) return; clearTimeout(D9.timer); selectRow(+tr.dataset.i); var r = MD.rows[MD.sel]; if (r) mdForm(r.kind, r); });
-  view.addEventListener('input', function (e) { if (e.target.id === 'mdQ') { MD.q = e.target.value; MD.sel = -1; MD.selKey = ''; mdDraw(true); } else if (e.target.closest('.d9ltr')) D9.ltrDirty = true; });
+  view.addEventListener('input', function (e) { if (e.target.id === 'mdQ') { MD.q = e.target.value; MD.sel = -1; MD.selKey = ''; mdDraw(true); } });
   view.addEventListener('change', function (e) {
     var t = e.target;
     if (t.hasAttribute('data-mdsheet')) toSheet(t.value);
@@ -23277,6 +23409,268 @@ body.incfull #appView .nw-footer{display:none}
   window.kfbRemoteChange = function () { if (remote) remote.apply(this, arguments); if (S.view === 'inc' && veil.hidden && S.token) load(); };
 })();
 </script><!--/incidents-->
+<style id="v173css">
+.d9ltr.l173{display:flex;flex-direction:column;padding:0;overflow:hidden;font-size:11px}
+.l173 .sp,.l173r .sp{flex:1}.l173 .good,.l173r .good{color:var(--good)}.l173 .mut,.l173r .mut{color:var(--muted)}.l173r .warn{color:var(--warn)}
+.l173bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);flex:none}
+#appView .l173 .btn{min-height:26px;height:26px;padding:0 10px;border-radius:6px;font-size:11px;white-space:nowrap}#appView .l173 .btn:disabled{opacity:.45;cursor:default}
+#appView .l173bar input{width:220px;height:26px;min-height:0;margin:0;padding:2px 8px;font:inherit;font-size:11px;border:1px solid var(--field);border-radius:6px;background:var(--card);color:var(--ink)}
+.l173tw{flex:1;min-height:80px;overflow:auto}
+.l173tw table{width:100%;border-collapse:separate;border-spacing:0;margin:0;font-size:11px}
+.l173tw th,.l173tw td{padding:4px 10px;border:0;border-bottom:1px solid var(--line);text-align:left;height:26px;vertical-align:middle}
+#appView .l173tw td{white-space:normal}#appView .l173tw :is(th,td):nth-child(n+5){white-space:nowrap}
+.l173tw th{position:sticky;top:0;background:var(--card);font-size:10px;font-weight:400;color:var(--muted);z-index:1;text-transform:none;letter-spacing:0}
+.l173tw tbody tr{cursor:pointer}.l173tw tbody tr:hover td{background:var(--hover)}.l173tw tr.on td{background:color-mix(in srgb,var(--accent) 18%,var(--card))}
+.l173tw tr.off td{opacity:.55}
+.l173pv{flex:none;max-height:45%;overflow:auto;border-top:2px solid var(--accent);padding:8px 10px}.l173pv .h{display:flex;gap:8px;align-items:center;margin-bottom:6px}.l173pv .h b{font-size:12px}
+.l173pv .c{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px}.l173pv dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;align-content:start}.l173pv dt{color:var(--muted);font-weight:400}.l173pv dd{margin:0;overflow-wrap:anywhere}
+.l173tot,.l173note{flex:none;padding:6px 10px;color:var(--muted);border-top:1px solid var(--line)}.l173note{border:0;border-bottom:1px solid var(--line);color:var(--warn)}
+body.v25.ltrfull #appView #ltrView:not(.hidden){flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:8px;width:100%;margin:0}
+.l173w .k62g>div,.l173w .k153lk>div{max-width:none!important}
+.l173w textarea{width:100%;font:inherit;line-height:1.5;padding:5px 7px;border:1px solid var(--k-bd-btn-line-cfd6e0,#cfd6e0);border-radius:6px;background:var(--card);color:var(--ink);resize:vertical}
+.l173w .k62g>div>select,.l173w .k153lk>div>select{max-width:380px!important}.l173w [data-ltins]{margin-top:4px;max-width:260px!important}
+.l173two{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.l173two input{width:100%}
+.l173w .l173o{display:block;padding:6px 8px;border:1px solid var(--line);border-radius:6px;margin-bottom:4px;cursor:pointer}.l173w .l173o input{margin:0 6px 0 0;width:auto;vertical-align:-2px;accent-color:var(--accent)}.l173w .l173o small{display:block;color:var(--muted);padding-left:21px;font-size:10px}
+.l173w .l173am{color:var(--warn)}
+.l173r{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:5px 12px 5px 46px;border-bottom:1px solid var(--line);font-size:11px;color:var(--ink);background:color-mix(in srgb,var(--hover) 60%,var(--card))}.l173r .pill{border:1px solid var(--line);border-radius:9px;padding:0 7px;font-size:10px}
+.l173ot{padding:8px 12px 5px;font-weight:700;font-size:11px;color:var(--ink);border-bottom:1px solid var(--line)}
+.l173m{position:relative}.l173m .v90pm{top:30px;bottom:auto;left:auto;right:0}
+@media(max-width:760px){
+ .kwin.l173w .k62g{grid-template-columns:minmax(0,1fr)!important}.kwin.l173w .k62g>label{text-align:left!important;padding-top:0!important}.l173w.v90skip .v48att{padding-right:34px}
+ .l173 .hm{display:none}.l173pv .c{grid-template-columns:1fr}.l173r{padding-left:14px}.l173two{grid-template-columns:1fr}
+ #appView .l173bar input{width:100%;height:36px;font-size:16px}#appView .l173 .btn{height:36px;min-height:36px}.l173 .l173bar .sp{display:none}.l173w textarea{font-size:16px}
+ .d9ltr.l173{flex:1 0 auto}.l173tw{max-height:55vh}.l173pv{max-height:none}.l173m .v90pm{right:auto;left:0}
+}
+</style>
+<script>
+/* ============ v173: letters made in KAIROS (approved mockup, 2 Jan 2027) ============
+   Letter templates: Master data (Admin) and a page of its own (Supervisors). On a PR each letter is a row under its milestone,
+   one window: Prepare, Route, Result. Saving rules are on the saving side (getLetters, saveLetter, saveLetterPR). */
+var L173 = (function () {
+  var X = null, sel = '', qy = '', box = null, busyLoad = false, on = '';
+  var WHO = [['hope', 'Head of the Procuring Entity'], ['bac', 'BAC Chairperson'], ['sbac', 'Head, SBAC'], ['pu', 'Head, Procurement Unit'], ['msd', 'Head, Management Services Division'], ['legal', 'Head, Legal Office'], ['coa', 'Audit Team Leader, COA'], ['eu', 'End-user head (from the PR)'], ['sup', 'Supplier (from the PR)'], ['type', 'Type a name…']];
+  var INS = [['{PR_NO}', 'PR no.'], ['{PROJECT}', 'Project'], ['{END_USER}', 'End-user'], ['{ABC}', 'ABC'], ['{RFQ_NO}', 'RFQ no.'], ['{SUPPLIER}', 'Supplier'], ['{AMOUNT}', 'Contract amount'], ['{NOA_NO}', 'NOA no.'], ['{DATE}', 'Date of the letter']];
+  var HOW = ['By hand, through the RP', 'Email', 'Courier'], LINE = '____________';
+  var who = function (k) { return (WHO.filter(function (w) { return w[0] === k; })[0] || ['', ''])[1]; };
+  var ul = function (L) { return '<ul class="k63ul">' + L.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>'; };
+  var opts = function (L, v) { return L.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === v ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join(''); };
+  var roles = function () { return (S.user && S.user.roles) || []; }, adm = function () { return roles().indexOf('Admin') >= 0; }, sup = function () { return roles().indexOf('Supervisor') >= 0; };
+
+  /* ---------- the paper: office letterhead, memo form; a letter to the supplier prints as an outside letter ---------- */
+  function paper(o) {
+    var F = function (s) { return esc(String(s || '')).replace(/\{([A-Z_]+)\}/g, function (m, k) { return k === 'DATE' ? esc(k60Date(o.date)) : o.vals[m] !== undefined ? esc(o.vals[m] || LINE) : m; }); };
+    var W = function (p) { var t = String(p.t || ''); return '<b>' + (p.n ? esc(String(p.n).toUpperCase()) : '________________________') + '</b>' + (t ? '<br>' + esc(t).replace(/\n/g, '<br>') : '') + (p.k === 'type' || p.k === 'sup' || /PRO NCR/i.test(t) ? '' : '<br>PRO NCR'); };
+    var body = F(o.body).split(/\n\s*\n/).map(function (p) { return '<p style="text-align:justify">' + p.replace(/\n/g, '<br>') + '</p>'; }).join('');
+    var at = String(o.att || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean), A = at.length ? '<div class="k60att"><b>Attachment(s):</b><br>' + at.map(F).join('<br>') + '</div>' : '', h;
+    if (o.to.k === 'sup') h = '<p style="text-align:left">' + W(o.to) + '</p><p style="text-align:left"><b>Subject: ' + F(o.subj) + '</b></p><p>Dear Sir/Madam:</p>' + body + '<p style="margin-top:18pt">Very truly yours,</p><p style="margin-top:34pt;text-align:left">' + W(o.from) + '</p>' + A;
+    else h = '<table class="k60mt">' + [['FOR', o.to], ['THRU', o.thru], ['FROM', o.from]].filter(function (r) { return r[1] && r[1].k; }).map(function (r) { return '<tr><td class="k">' + r[0] + '</td><td class="c">:</td><td>' + W(r[1]) + '</td></tr>'; }).join('') +
+      '<tr><td class="k">SUBJECT</td><td class="c">:</td><td><b>' + F(o.subj) + '</b></td></tr></table><div class="k60rule"></div>' + body + A;
+    return '<div class="d5noa k60l"><div class="k60b">' + k60Lh() + '<p class="k60dt">' + esc(k60Date(o.date)) + '</p>' + h + '</div>' + k60Ft() + '</div>';
+  }
+
+  /* ---------- To / Thru / From, subject, letter, attachments: the same boxes in both windows. V is flat: toK, toN, toT ... ---------- */
+  function person(V, k, label, blank, names) {
+    var L = WHO.filter(function (w) { return k === 'to' || w[0] !== 'sup'; }).map(function (w) { return [w[0], w[1] + (names[w[0]] ? ' · ' + names[w[0]] : '')]; });
+    if (blank) L.unshift(['', blank]);
+    var v = V[k + 'K'] || '', two = v === 'type' || (v === 'sup' && V.onPr && !V.supKnown);
+    return k62Row(esc(label), '<select data-k="' + k + 'K" aria-label="' + esc(label) + '">' + opts(L, v) + '</select>' + (two ? '<div class="l173two"><input data-lt="' + k + 'N" aria-label="' + esc(label) + ', name" placeholder="Name" maxlength="120" value="' + esc(V[k + 'N'] || '') + '"><input data-lt="' + k + 'T" aria-label="' + esc(label) + ', position and office" placeholder="' + (v === 'sup' ? 'Address' : 'Position and office') + '" maxlength="200" value="' + esc(V[k + 'T'] || '') + '"></div>' : ''));
+  }
+  function boxes(V, names, tpl) {
+    return person(V, 'to', 'To', V.toK ? '' : 'Choose…', names) + person(V, 'thru', 'Thru', 'None', names) + person(V, 'from', 'From', V.fromK ? '' : 'Choose…', names) +
+      k62Row('Subject', '<input data-lt="subj" aria-label="Subject" maxlength="300" value="' + esc(V.subj) + '">') +
+      k62Row('Letter', '<textarea data-lt="body" aria-label="Letter" rows="9" maxlength="8000">' + esc(V.body) + '</textarea>' + (tpl ? '<select data-ltins aria-label="Insert a detail from the PR"><option value="">Insert a detail from the PR…</option>' + opts(INS, '') + '</select><div class="k62cap">Words in { } fill in by themselves on each PR. A blank line starts a new paragraph.</div>' : '')) +
+      k62Row('Attachments', '<textarea data-lt="att" aria-label="Attachments" rows="2" maxlength="1500" placeholder="One per line">' + esc(V.att) + '</textarea>');
+  }
+  function missing(V) {
+    var L = [], T = function (k) { return !String(V[k] || '').trim(); };
+    if (V.name !== undefined && T('name')) L.push('Letter name'); if (V.onPr && T('date')) L.push('Date of the letter');
+    if (T('toK') || (V.toK === 'type' && T('toN'))) L.push('To'); if (V.thruK === 'type' && T('thruN')) L.push('Thru, the name'); if (T('fromK') || (V.fromK === 'type' && T('fromN'))) L.push('From');
+    if (T('subj')) L.push('Subject'); if (T('body')) L.push('Letter'); return L;
+  }
+  var flat = function (V, d) { ['to', 'thru', 'from'].forEach(function (k) { var p = d[k] || {}; V[k + 'K'] = p.k || ''; V[k + 'N'] = p.n || ''; V[k + 'T'] = p.t || ''; }); V.subj = d.subj || ''; V.body = d.body || ''; V.att = d.att || ''; return V; };
+  var send = function (V) { var o = { subj: V.subj, body: V.body, att: V.att }; ['to', 'thru', 'from'].forEach(function (k) { o[k] = { k: V[k + 'K'], n: V[k + 'N'], t: V[k + 'T'] }; }); return o; };
+  var typing = function (w, V) { w.addEventListener('input', function (e) { var k = e.target.dataset.lt; if (k) V[k] = e.target.value; }); };
+
+  /* ---------- the list ---------- */
+  function official() {
+    var st = function (m, id, d) { var M = (X.modes.filter(function (z) { return z.k === m; })[0] || { steps: [] }).steps.filter(function (s) { return s[0] === id; })[0]; return M ? M[1] : d; };
+    return [{ id: 'o:legal', name: 'Endorsement to the Legal Office', to: 'Head, Legal Office', mode: 'Lease of Venue', step: st('lov', 'legal', 'Legal review'), word: 1 },
+      { id: 'o:bac', name: 'Endorsement letter to the BAC', to: 'BAC Chairperson', mode: 'Direct Contracting, Lease of Venue', step: st('lov', 'bacp', 'BAC presentation') },
+      { id: 'o:coa', name: 'COA transmittal letter', to: 'Audit Team Leader, COA', mode: 'All modes', step: st('svp', 'coatx', 'COA transmittal') }];
+  }
+  var modeOf = function (k) { return X.modes.filter(function (m) { return m.k === k; })[0] || { name: k, steps: [] }; };
+  var stepOf = function (t) { if (t.step === 'any') return 'Any step'; var s = modeOf(t.mode).steps.filter(function (z) { return z[0] === t.step; })[0]; return s ? s[1] : 'Not in this mode any more'; };
+  function rows() {
+    return X.rows.slice().sort(function (a, b) { return a.name.localeCompare(b.name); }).map(function (t) { return { t: t, id: t.id, name: t.name, to: t.d.to && t.d.to.k === 'type' ? t.d.to.n : who((t.d.to || {}).k), mode: modeOf(t.mode).name, step: stepOf(t), req: t.req, st: t.on ? 'In use' : 'Switched off', c: t.on ? 'good' : 'mut' }; })
+      .concat(official().map(function (o) { return { o: o, id: o.id, name: o.name, to: o.to, mode: o.mode, step: o.step, req: 1, st: o.word && adm() ? 'Official, wording only' : 'Official, locked', c: 'mut' }; }));
+  }
+  function draw() {
+    if (!box || !box.isConnected) return;
+    if (!X) { box.innerHTML = '<div class="d9empty">Loading…</div>'; return; }
+    var f = document.activeElement, keep = f && box.contains(f) && f.id === 'l173q' ? [f.selectionStart, f.selectionEnd] : null, old = box.querySelector('.l173tw'), top = old ? old.scrollTop : 0;
+    var q = qy.trim().toLowerCase(), all = rows(), L = all.filter(function (r) { return !q || [r.name, r.to, r.mode, r.step].join(' ').toLowerCase().indexOf(q) >= 0; }), r = all.filter(function (z) { return z.id === sel; })[0], t = r && r.t, can = X.can, B = function (a, l, ok, p) { return '<button type="button" class="btn' + (p ? ' primary' : '') + '" data-l173a="' + a + '"' + (ok ? '' : ' disabled') + '>' + l + '</button>'; };
+    box.innerHTML = (X.ready ? '' : '<div class="l173note">The letters are not ready yet. Ask the admin to open KAIROS once, then try again.</div>') +
+      '<div class="l173bar"><input type="search" id="l173q" placeholder="Search letters" aria-label="Search letters" value="' + esc(qy) + '"><span class="sp"></span>' + B('new', '+ New letter', can && X.ready, 1) + B('edit', 'Edit', r && can && (t || (r.o.word && adm()))) + B('copy', 'Make a copy', r && can && X.ready && (t || r.o.word)) + B('tog', t && !t.on ? 'Switch on' : 'Switch off', !!t && can) + '</div>' +
+      '<div class="l173tw"><table><thead><tr><th>Letter</th><th class="hm">To</th><th class="hm">Mode</th><th>Milestone</th><th>Needed</th><th class="hm">Status</th></tr></thead><tbody>' +
+      (L.map(function (z) { return '<tr tabindex="0" data-l173r="' + esc(z.id) + '"' + ' class="' + (z.id === sel ? 'on' : '') + (z.t && !z.t.on ? ' off' : '') + '"' + '><td class="t">' + esc(z.name) + '</td><td class="hm">' + esc(z.to) + '</td><td class="hm">' + esc(z.mode) + '</td><td>' + esc(z.step) + '</td><td>' + (z.req ? 'Required' : 'Optional') + '</td><td class="hm ' + z.c + '">' + z.st + '</td></tr>'; }).join('') || '<tr><td colspan="6" class="mut">No letter matches the search.</td></tr>') + '</tbody></table></div>' +
+      (r ? '<div class="l173pv"><div class="h"><b>' + esc(r.name) + '</b><span class="sp"></span>' + (t ? B('pv', 'Preview', 1) : '') + '<button type="button" class="btn" data-l173a="x" aria-label="Close details">✕</button></div>' +
+        (t ? '<div class="c"><dl><dt>To</dt><dd>' + esc(r.to) + '</dd>' + (t.d.thru && t.d.thru.k ? '<dt>Thru</dt><dd>' + esc(t.d.thru.k === 'type' ? t.d.thru.n : who(t.d.thru.k)) + '</dd>' : '') + '<dt>From</dt><dd>' + esc(t.d.from.k === 'type' ? t.d.from.n : who(t.d.from.k)) + '</dd><dt>Subject</dt><dd>' + esc(t.d.subj) + '</dd></dl><dl><dt>Mode</dt><dd>' + esc(r.mode) + '</dd><dt>Milestone</dt><dd>' + esc(r.step) + '</dd><dt>Needed</dt><dd>' + (r.req ? 'Required' : 'Optional') + '</dd><dt>Routing</dt><dd>Through the RP</dd><dt>Last saved</dt><dd>' + esc(t.by + ' · ' + fmtDT(t.at)) + '</dd></dl></div>'
+          : '<p class="k62cap">Official office form. ' + (r.o.word ? 'The admin can change its wording; its layout stays locked. It' : 'Its layout and wording stay locked, and it') + ' prints from its own milestone as it does today.</p>') + '</div>' : '') +
+      '<div class="l173tot">' + L.length + ' shown</div>';
+    var tw = box.querySelector('.l173tw'); if (tw) tw.scrollTop = top; if (keep) { var i = $('l173q'); i.focus(); i.setSelectionRange(keep[0], keep[1]); }
+  }
+  function load() { if (busyLoad) return; busyLoad = true; call('getLetters', S.token).then(function (x) { busyLoad = false; X = x; draw(); }).catch(function (e) { busyLoad = false; if (!X && box && box.isConnected) box.innerHTML = '<div class="d9empty d9b">' + esc(e.message) + '</div>'; }); }
+  function mount(el) { if (!el) return; box = el; draw(); load(); if (el._l173) return; el._l173 = 1;
+    el.addEventListener('input', function (e) { if (e.target.id === 'l173q') { qy = e.target.value; draw(); } });
+    el.addEventListener('keydown', function (e) { var r = e.target.closest('tr[data-l173r]'); if (r && e.key === 'Enter') { sel = r.dataset.l173r; draw(); } });
+    el.addEventListener('dblclick', function (e) { var r = e.target.closest('tr[data-l173r]'); if (r) { sel = r.dataset.l173r; draw(); act('edit'); } });
+    el.addEventListener('click', function (e) { var b = e.target.closest('[data-l173a]'), r = e.target.closest('tr[data-l173r]'); if (b) { if (!b.disabled) act(b.dataset.l173a, b); return; } if (r && e.detail < 2) { sel = sel === r.dataset.l173r ? '' : r.dataset.l173r; draw(); } }); }
+  function act(a, b) {
+    var r = rows().filter(function (z) { return z.id === sel; })[0], t = r && r.t;
+    if (a === 'x') { sel = ''; draw(); return; } if (a === 'new') { form(null); return; } if (!r) return;
+    if (a === 'pv') { var V = flat({}, t.d); sample(r.name, V); return; }
+    if (!X.can) return;
+    if (a === 'edit') { if (t) form(t); else if (r.o.word && adm()) k67TplEditor(); return; }
+    if (a === 'copy') { if (t) { form(Object.assign({}, t, { id: '', name: t.name + ' (copy)', on: 1 }), 1); return; }
+      call('getLetterTpl', S.token, 'legal').then(function (x) { x = x || {}; form({ id: '', name: r.name + ' (copy)', mode: '', step: '', req: 0, d: { to: { k: 'legal' }, thru: x.thruName ? { k: 'type', n: x.thruName, t: x.thruTitle || '' } : {}, from: { k: 'pu' }, subj: x.subject || 'Review of Procurement Documents and Draft Contract – {PROJECT}', body: x.body || 'Respectfully endorsed for review are the procurement documents and the draft contract for the {PROJECT} (PR No. {PR_NO}) with {SUPPLIER} in the amount of {AMOUNT}.\n\nFor your review and issuance of the legal clearance. Thank you.', att: x.att || 'Procurement documents\nDraft contract' } }, 1); }).catch(fail("Couldn't copy it")); return; }
+    if (a === 'tog') { busy(b, true, 'Saving…'); call('switchLetter', S.token, t.id, !t.on, t.rev).then(function (x) { X = x; draw(); notify('s', t.on ? 'Switched off' : 'Switched on', t.on ? 'Letters already written stay on their PRs.' : t.name); }).catch(function (e) { notify('e', "Couldn't change it", e.message); load(); }); }
+  }
+  /* how the template looks, with made-up PR details */
+  function sample(name, V) {
+    var P = { eu: { n: 'Sample Name', t: 'Head, Sample Office' }, sup: { n: 'Sample Trading', t: '123 Sample Street, Quezon City' } }, p = function (k) { var v = V[k + 'K']; if (!v) return null; var o = ((X && X.off) || {})[v]; return v === 'type' ? { k: v, n: V[k + 'N'], t: V[k + 'T'] } : P[v] ? Object.assign({ k: v }, P[v]) : { k: v, n: o ? o.name : '', t: o ? o.title : who(v) }; };
+    var h = paper({ date: todayISO(), to: p('to') || { k: '' }, thru: p('thru'), from: p('from') || { k: '' }, subj: V.subj, body: V.body, att: V.att, vals: { '{PR_NO}': '27-0000', '{PROJECT}': 'Sample project', '{END_USER}': 'Sample Office', '{ABC}': 'Php 100,000.00', '{RFQ_NO}': 'RFQ-NCR-27-0000', '{SUPPLIER}': 'Sample Trading', '{AMOUNT}': 'Php 95,000.00', '{NOA_NO}': 'PNA-2701-000' } });
+    v90OpenPv((name || 'New letter') + ' · made-up PR details', h, function () { printSlip(h); });
+  }
+
+  /* ---------- new / edit window: 1 Letter, 2 Milestone ---------- */
+  function form(t, copy) {
+    var V = flat({ name: t ? t.name : '', mode: t ? t.mode : '', step: t ? t.step : '', req: t ? t.req : 0 }, t ? t.d : { from: { k: 'pu' } }), TAB = 0, O = copy ? '' : JSON.stringify(V), names = {}; Object.keys(X.off || {}).forEach(function (k) { names[k] = X.off[k].name; });
+    var w = kWin(t && t.id ? 'Edit letter' : 'New letter', '', '<button type="button" class="btn" data-l173f="pv">Preview</button><span style="flex:1"></span><span data-l173go></span>'); w.querySelector('.kwin').classList.add('v48act', 'k62w', 'l173w', 'v90skip');
+    w.querySelector('.kwt').innerHTML = '<div class="v48ah"><div class="v48att"><h2>' + (t && t.id ? 'Edit letter' : 'New letter') + '</h2><p>It appears on every PR at the milestone you choose</p></div></div><button type="button" data-kx aria-label="Close">×</button>';
+    var dirty = function () { return JSON.stringify(V) !== O; }; w._dirty = dirty;
+    var paint = function () {
+      var M = V.mode ? modeOf(V.mode).steps : [], spaf = V.step === 'spaf', none = V.step === 'any' || spaf; if (none) V.req = 0;
+      w.querySelector('.kwb').innerHTML = '<div class="k63tabs">' + ['Letter', 'Milestone'].map(function (n, i) { return '<span data-l173t="' + i + '" class="' + (i === TAB ? 'on' : '') + '"><i>' + (i + 1) + '</i>' + n + '</span>'; }).join('') + '</div><div class="k62b"><div class="k62g">' +
+        (TAB === 0 ? k62Row('Letter name', '<input data-lt="name" aria-label="Letter name" maxlength="100" placeholder="Example: Request for extension of delivery" value="' + esc(V.name) + '">') + boxes(V, names, 1)
+          : k62Row('Procurement mode', '<select data-k="mode" aria-label="Procurement mode">' + (V.mode ? '' : '<option value="">Choose…</option>') + opts(X.modes.map(function (m) { return [m.k, m.name]; }), V.mode) + '</select>') +
+            k62Row('Milestone where it is needed', '<select data-k="step" aria-label="Milestone where it is needed"' + (V.mode ? '' : ' disabled') + '>' + (V.step ? '' : '<option value="">' + (V.mode ? 'Choose…' : 'Choose the mode first') + '</option>') + (V.mode ? opts([['any', 'Any step (not tied to one)']].concat(M), V.step) + (V.step && V.step !== 'any' && !M.some(function (s) { return s[0] === V.step; }) ? '<option value="' + esc(V.step) + '" selected>Not in this mode any more</option>' : '') : '') + '</select>') +
+            k62Row('Is it needed?', '<label class="l173o"><input type="radio" name="l173q" value="0"' + (V.req ? '' : ' checked') + '>Optional<small>The processor writes it only when the PR needs it.</small></label><label class="l173o"><input type="radio" name="l173q" value="1"' + (V.req ? ' checked' : '') + (none ? ' disabled' : '') + '>Required<small>The milestone cannot be finished until this letter is completed. Milestones already finished are not reopened.</small></label>') +
+            k62Row('Routing', '<div class="k62cap" style="line-height:26px">Always through the RP. It cannot be switched off.</div>')) + '</div></div>';
+      w.querySelector('[data-l173go]').innerHTML = TAB === 0 ? '<button type="button" class="btn primary" data-l173f="next">Next: Milestone ▶</button>' : '<button type="button" class="btn primary" data-l173f="save">Save letter</button>'; };
+    w.addEventListener('click', function (e) { if (!(e.target === w || e.target.closest('[data-kx]')) || !dirty()) return; e.stopImmediatePropagation(); e.preventDefault();
+      ask({ tone: 'a', icon: 'warn', title: 'Leave without saving?', sub: 'Your changes to this letter are not saved yet.', ok: 'Leave without saving', cancel: 'Go back' }).then(function (y) { if (y) kClose(); }); }, true);
+    typing(w, V);
+    w.addEventListener('change', function (e) { var x = e.target;
+      if (x.dataset.ltins !== undefined) { var b = w.querySelector('[data-lt=body]'), p = b.selectionStart, v = x.value; if (v) { V.body = b.value = b.value.slice(0, p) + v + b.value.slice(b.selectionEnd); x.value = ''; b.focus(); b.setSelectionRange(p + v.length, p + v.length); } return; }
+      if (x.name === 'l173q') { V.req = +x.value; return; } if (!x.dataset.k) return; V[x.dataset.k] = x.value; if (x.dataset.k === 'mode') { V.step = ''; V.req = 0; } var k = x.dataset.k; setTimeout(function () { paint(); var n = w.querySelector('[data-k="' + k + '"]'); if (n) n.focus(); }, 0); });
+    w.addEventListener('click', function (e) { var b = e.target.closest('[data-l173t]'), f = e.target.closest('[data-l173f]'); if (b) { TAB = +b.dataset.l173t; paint(); return; } if (!f || f.disabled) return;
+      if (f.dataset.l173f === 'pv') { sample(V.name, V); return; } if (f.dataset.l173f === 'next') { TAB = 1; paint(); return; }
+      var L = missing(V), n = L.length; if (!V.mode) L.push('Procurement mode'); if (!V.step) L.push('Milestone');
+      if (L.length) { ask({ tone: 'a', title: 'Not saved yet', msg: 'Please fill in:' + ul(L), ok: 'Go back', cancel: false }).then(function () { TAB = n ? 0 : 1; paint(); }); return; }
+      busy(f, true, 'Saving…');
+      call('saveLetter', S.token, Object.assign(send(V), { id: t && t.id ? t.id : '', rev: t ? t.rev : 0, name: V.name, mode: V.mode, step: V.step, req: V.req })).then(function (x) { X = x; sel = x.saved; qy = ''; O = JSON.stringify(V); kClose(); draw();
+        var s = X.rows.filter(function (z) { return z.id === x.saved; })[0], go = s && s.on ? onPr(s) : null;
+        ask({ tone: 'g', title: '✓ Letter saved', sub: s.name, msg: (s.step === 'any' ? 'It is now under “Write a letter ▾” on every PR' : 'It now appears at “' + esc(stepOf(s)) + '”') + ' (' + esc(modeOf(s.mode).name) + '), ' + (s.req ? 'required' : 'optional') + '.' + (s.on ? '' : ' It is switched off, so it shows only after you switch it on.'), ok: go ? 'See it on a PR ▶' : 'Close', cancel: go ? 'Close' : false }).then(function (y) { if (!y || !go) return; S.kAuto = null; S.kOpenNext = 1; setView('assess'); S.kOpenNext = 0; kOpenRec(go); });
+      }).catch(function (er) { busy(f, false); notify('e', "Couldn't save the letter", er.message); }); });
+    paint();
+  }
+  /* a PR in process that has this milestone ahead, so "See it on a PR" has one to open (own PRs first) */
+  function onPr(t) { var C = { SVP: 'svp', DA: 'da', DC: 'dc', 'Lease of Venue': 'lov', 'PS-DBM': 'dbm' }, L = (S.reg || []).filter(function (r) { return r.Status === ST.PROC && (t.mode === 'all' || C[r.Mode] === t.mode); }), n = stepOf(t);
+    var r = L.filter(function (r) { return r.Next_Step === n; })[0] || (t.step === 'any' ? L[0] : null); return r ? r.PR_No : ''; }
+
+  /* ---------- on a PR ---------- */
+  var lists = function (d) { return { L: (d.ltr || {}).list || [], T: (d.ltr || {}).tpl || [] }; }, one = function (d, id) { return lists(d).L.filter(function (l) { return l.id === id; })[0] || null; };
+  function vals(d) { var w = {}; try { w = k156Win(d); } catch (e) {} var no = function (A) { var r = ''; A.forEach(function (k) { if (!r) r = k62M(d, k).docNo || ''; }); return r; }, a = Number(String(w.amount || '').replace(/,/g, ''));
+    return { '{PR_NO}': d.pr.PR_No, '{PROJECT}': k64Title(d), '{END_USER}': d.pr.End_User || '', '{ABC}': 'Php ' + peso(d.pr.ABC), '{RFQ_NO}': no(['rfqs', 'rfqd', 'rfql', 'price', 'rfq']), '{SUPPLIER}': w.name || '', '{AMOUNT}': a ? 'Php ' + peso(a) : '', '{NOA_NO}': no(['award', 'noa']), '{VENUE}': w.name || '', '{AMOUNT_WORDS}': a ? v5words(a) : '' }; }
+  var fillIn = function (s, m) { return String(s || '').replace(/\{[A-Z_]+\}/g, function (k) { return m[k] ? m[k] : k; }); };   // {DATE} and what the PR does not have yet stay as they are
+  function namesOn(d) { var o = {}, m = d.memo || {}; Object.keys(m.off || {}).forEach(function (k) { o[k] = m.off[k].name; }); if (m.head && m.head.name) o.eu = m.head.name; var s = supOn(d); if (s.n) o.sup = s.n; return o; }
+  function supOn(d) { var w = {}; try { w = k156Win(d) || {}; } catch (e) {} var m = (d.memo || {}).sup, s = m && (!w.id || m.id === w.id) ? m : k62Sup(w.id) || {}; return { n: w.name || (m && m.name) || '', t: s.addr || '' }; }
+  function paperOn(d, V, lk) {
+    var off = (d.memo || {}).off || {}, hd = (d.memo || {}).head, p = function (k) { var v = V[k + 'K']; if (!v) return null; if (v === 'type' || v === 'sup' || lk) return { k: v, n: V[k + 'N'], t: V[k + 'T'] }; if (v === 'eu') return { k: v, n: hd && hd.name || '', t: hd && hd.title || 'Head, ' + (d.pr.End_User || 'End-user') }; return { k: v, n: off[v] ? off[v].name : '', t: off[v] ? off[v].title : who(v) }; }, m = vals(d);
+    if (lk) Object.keys(m).forEach(function (k) { m[k] = ''; });   // a signed letter never changes: what was blank stays blank
+    return paper({ date: V.date, to: p('to') || { k: '' }, thru: p('thru'), from: p('from') || { k: '' }, subj: V.subj, body: V.body, att: V.att, vals: m }); }
+  function routed(d, id, view) { on = id; try { return k153Tr0(d, id, view); } finally { on = ''; } }
+  var back = function (l) { return !!l && (l.back || l.done); };
+  function win(d, id, tid, tab, view) {
+    var l = id ? one(d, id) : null, t = l ? null : lists(d).T.filter(function (z) { return z.id === tid; })[0]; if (!l && !t) return;
+    view = view || (l ? (l.lane === 'post' ? 'post' : 'assess') : 'assess'); var m = vals(d), V = { onPr: 1 }, s = supOn(d), lk = !!l && (l.lock || l.done), name = l ? l.name : t.name;
+    if (l) { flat(V, l.v); ['date', 'sent', 'how', 'recv', 'rcopy', 'rcopyUrl'].forEach(function (k) { V[k] = l.v[k] || ''; }); }
+    else { flat(V, t.d); V.date = todayISO(); V.sent = V.how = V.recv = V.rcopy = V.rcopyUrl = ''; ['subj', 'body', 'att'].forEach(function (k) { V[k] = fillIn(V[k], m); }); }
+    var sup0 = function () { V.supKnown = s.n ? 1 : 0; if (V.toK === 'sup' && s.n && !lk) { V.toN = s.n; V.toT = s.t; } }; sup0();
+    if (id) K153[id] = function (r, k) { win(r, id, '', k == null ? 1 : k, view); };
+    S.v90fOpen = { view: view, id: id || 'ltr-new' }; if (S.det[view] && S.det[view].pr && S.det[view].pr.PR_No === d.pr.PR_No) S.det[view] = d;
+    if (tab == null) tab = !l ? 0 : back(l) ? 2 : !l.lock && d.tr.some(function (z) { return z.step === id; }) ? 0 : 1;
+    var names = namesOn(d), stepN = (function (k) { return k === 'any' ? 'any step' : (k62M(d, k) || {}).name || 'other letters'; })(l ? l.step : t.step), said = null;
+    var lack = function () { var x = one(d, id) || {}, L = []; if (!back(x)) L.push('Received from RP, signed (tab 2)'); if (!V.sent) L.push('Date sent'); if (!V.how) L.push('How'); if (!V.recv.trim()) L.push('Received by'); return L; };
+    var finished = function (x) { ask({ tone: 'g', title: '✓ Letter completed', sub: x.no + ' · ' + x.name, rows: [['Date sent', esc(fmtDate(x.v.sent))], ['How', esc(x.v.how)], ['Received by', esc(x.v.recv)]], ok: 'Close', cancel: false }); };
+    var notYet = function (L) { ask({ tone: 'a', title: 'Saved, but this letter is not complete yet', sub: 'Still missing:', msg: ul(L), ok: 'OK', cancel: false }); };
+    var F = k63Form(d, { id: id || 'ltr-new', view: view, guard: 1, title: name, sub: 'Letter · ' + stepN + ' · ' + ((l ? l.req : t.req) ? 'required' : 'optional'), pill: ['Letter no.', l ? l.no : 'given on save'], tabs: ['Prepare', 'Route', 'Result'], tab: tab, V: V, orig: l ? undefined : {},
+      body: function (n) {
+        if (n === 0) { var miss = lk ? [] : INS.filter(function (f) { return f[0] !== '{DATE}' && (V.subj + V.body + V.att).indexOf(f[0]) >= 0 && !m[f[0]]; }).map(function (f) { return f[1]; });
+          return (miss.length ? '<div class="note k153nt l173am">Not yet on this PR, so it prints as a blank line: ' + esc(miss.join(', ')) + '</div>' : '') + (lk ? '<fieldset disabled class="k153lk">' : '') + k153D(V, 'date', 'Date of the letter') + boxes(V, lk ? {} : names) + (lk ? '</fieldset>' : '') +
+            '<div class="k153nt k62cap">' + (lk ? 'This letter is already with the RP or signed, so it is locked.' : 'Changes here are for this PR only. The saved template stays the same.' + (/\{DATE\}/.test(V.subj + V.body + V.att) ? ' {DATE} prints as the date of the letter.' : '')) + '</div>'; }
+        if (n === 1) { on = id || '-'; try { return '<div class="k153nt">' + k153Route(d, id || '-', view, 'then record how it was sent', 'The routing opens after the letter is saved.') + '</div><div class="k153nt k62cap">The letter and its dates also show in the custody trail and the logbook.</div>'; } finally { on = ''; } }
+        var x = back(l), h = k153D(V, 'sent', 'Date sent') + k62Row('How', '<select data-k="how" aria-label="How">' + opts([['', 'Choose…']].concat(HOW.map(function (z) { return [z, z]; })), V.how) + '</select>') + k62Row('Received by', '<input data-lt="recv" aria-label="Received by" maxlength="120" value="' + esc(V.recv) + '">') + k153Up(V, 'rcopy', 'rcopyUrl', 'Received copy', 'Upload the received copy');
+        return x && !l.done ? h : (x ? '' : '<div class="note k153nt">This tab opens after the papers come back: press <b>Received from RP ▶</b> on tab 2.</div>') + '<fieldset disabled class="k153lk">' + h + '</fieldset>'; },
+      print: function () { return ['Print preview › Print', 'Save PDF', 'Save Word'].map(function (z, i) { return [z, function () { if (!V.date) { notify('w', 'Type the date of the letter first', ''); return; } k63Pv(name, paperOn(d, V, lk), (l ? l.no : 'Letter') + ' - PR ' + d.pr.PR_No)[i][1](); }]; }); },
+      force: function () { return !l; },
+      same: function () { if (l && l.done) finished(l); else notYet(lack()); },
+      save: function (V2, draft, go) {
+        if (!lk) { var L = missing(V); if (L.length) { k156Say('Not saved yet', 'Please fill in:', L); return Promise.resolve(null); } }
+        var tabN = +((F.w.querySelector('.k63tabs .on') || { dataset: {} }).dataset.k63t || 0), o = Object.assign(send(V), { date: V.date, sent: V.sent, how: V.how, recv: V.recv, rcopy: V.rcopy, rcopyUrl: V.rcopyUrl, lane: view === 'post' ? 'post' : 'proc' });
+        o.rev = l ? l.v.rev || 0 : 0; var put = function () { return call('saveLetterPR', S.token, d.pr.PR_No, l ? l.id : '', l ? '' : t.id, o); };
+        return put().catch(function (e) { var z = /^SAMELTR(.*)$/.exec(e.message || ''); if (!z) throw e;
+          return ask({ tone: 'a', title: 'Someone else saved this letter', sub: 'PR ' + d.pr.PR_No + (z[1] && z[1] !== S.user.name ? ' · ' + z[1] : ''), msg: 'This letter changed after you opened the window. If you save yours, it replaces that entry.', ok: 'Save mine', cancel: 'Go back' }).then(function (y) { if (!y) throw new Error('Not saved yet. What you typed is still in the window.'); o.over = 1; return put(); }); }).then(function (r) { said = { id: r.ltrId, last: tabN === 2 }; return r; }); },
+      reopen: function (r, n) { var k = said ? said.id : id, last = said && said.last; win(r, k, '', n, view); if (!last) return; var x = one(r, k); if (x.done) finished(x); else { l = x; d = r; id = k; notYet(lack()); } },
+      change: function (e, paint) { var q = e.target; if (q.dataset.k153up) { var a = q.dataset.k153up.split('|'); k63Upload(d, q.files, $('k153u_' + a[0]), function (r) { V[a[0]] = r.map(function (f) { return f.name; }).join(', '); V[a[1]] = (r[0] || {}).url || ''; paint(); }); } },
+      click: function (e, paint) { var b = e.target.closest('[data-k153t]'); if (b) { V[b.dataset.k153t] = todayISO(); paint(); } } });
+    F.w._d = d; F.w.querySelector('.kwin').classList.add('k153w', 'l173w'); typing(F.w, V);
+    F.w.addEventListener('change', function (e) { if (e.target.dataset.k === 'toK') { V.toK = e.target.value; V.toN = V.toT = ''; sup0(); } }, true);
+    /* a later tab opens only when the one before it is finished */
+    var gate = function (to) { if (to >= 1 && !l) return ['Save the letter first (tab 1)']; if (to === 2 && !back(l)) return ['The letter must be received from the RP, signed (tab 2)']; return null; };
+    F.w.addEventListener('click', function (e) { var b = e.target.closest('[data-k63t]'), n = e.target.closest('[data-k63s="1"]'), cur = +((F.w.querySelector('.k63tabs .on') || { dataset: {} }).dataset.k63t || 0), G = null, go = 0;
+      if (b && +b.dataset.k63t > cur) { G = gate(+b.dataset.k63t); go = l ? 1 : 0; } else if (n && cur === 1) { G = gate(2); go = 1; } if (!G) return; e.stopImmediatePropagation(); e.preventDefault();
+      ask({ tone: 'a', title: "You can't open this tab yet", msg: ul(G), ok: 'Go there ▶', cancel: 'Close' }).then(function (y) { var k = F.w.querySelector('[data-k63t="' + go + '"]'); if (y && k && go !== cur) k.click(); }); }, true);
+    loadSuppliers().then(function () { var z = supOn(d); if (!F.w.isConnected || lk || V.toK !== 'sup' || z.n === s.n && z.t === s.t || F.w._touch172) return; s = z; sup0(); F.paint(); }).catch(function () {});
+  }
+  var state = function (l) { return l.done ? ['Completed', 'good'] : l.back ? ['Signed, ready to send', 'warn'] : l.lock ? ['With the RP', 'warn'] : ['Draft', 'warn']; };
+  function row(t, l, can) { var s = l ? state(l) : null; if (!l && !can) return ''; return '<div class="l173r"><span class="nm">✉ ' + esc(l ? l.name : t.name) + '</span><span class="pill">' + ((l ? l.req : t.req) ? 'Required' : 'Optional') + '</span>' + (l ? '<span class="mut">' + esc(l.no) + '</span><span class="' + s[1] + '">' + s[0] + '</span>' : '') + '<span class="sp"></span><button type="button" class="btn sm" ' + (l ? 'data-l173o="' + esc(l.id) + '">Open' : 'data-l173w="' + esc(t.id) + '">Write letter') + '</button></div>'; }
+  var mayWrite = function (d, view) { var R = roles(), p = d.pr; if ([ST.ACK, ST.PROC].indexOf(p.Status) < 0 || (d.spaf && d.spaf.waitCancel)) return false; if (adm() || sup()) return view !== 'post' || (!!p.Processed_At && k153TurnIn(d)); return view === 'post' ? R.indexOf('Post-procurement') >= 0 && !!p.Processed_At && k153TurnIn(d) : R.indexOf('Processor') >= 0; };
+  function rowsFor(d, s, view) { if (!s.id) return ''; var A = lists(d), mine = A.L.filter(function (l) { return l.step === s.id; }), can = mayWrite(d, view) && !(s.ms && (s.ms.done || s.ms.applicable === false));
+    return mine.map(function (l) { return row(null, l); }).join('') + A.T.filter(function (t) { return t.step === s.id && !mine.some(function (l) { return l.tid === t.id; }); }).map(function (t) { return row(t, null, can); }).join(''); }
+  function others(d, view, M) { var ids = {}; M.forEach(function (s) { if (s.id) ids[s.id] = 1; }); var L = lists(d).L.filter(function (l) { return !ids[l.step] && (l.lane === 'post') === (view === 'post'); }); return L.length ? '<div class="l173ot">Other letters</div>' + L.map(function (l) { return row(null, l); }).join('') : ''; }
+  function button(view) { var d = S.det[view], el = $(view === 'post' ? 'kRecP' : 'kRecA'), h = el && el.querySelector('.v40ph'); if (!h) return; var o = h.querySelector('.l173m'); if (o) o.remove(); if (!d || !d.pr || !mayWrite(d, view)) return;
+    var T = lists(d).T.filter(function (t) { return t.step === 'any'; }); if (!T.length) return; var s = document.createElement('span'); s.className = 'l173m'; s.innerHTML = '<button type="button" class="btn" data-l173menu aria-haspopup="true">Write a letter ▾</button>'; h.insertBefore(s, h.querySelector('.kmb') || h.querySelector('[data-ka="next"]')); }
+  document.addEventListener('click', function (e) { var c = function (s) { return e.target.closest && e.target.closest(s); }, m = c('[data-l173menu]'), w = c('[data-l173w]'), o = c('[data-l173o]'), old = document.querySelector('.l173m .v90pm'); if (old && !c('.l173m .v90pm')) old.remove();
+    if (!m && !w && !o) return; e.preventDefault(); e.stopPropagation(); var view = c('#kRecP') ? 'post' : 'assess', d = S.det[view]; if (!d) return;
+    if (m) { if (!old) m.parentNode.insertAdjacentHTML('beforeend', '<div class="v90pm">' + lists(d).T.filter(function (t) { return t.step === 'any'; }).map(function (t) { return '<button type="button" data-l173w="' + esc(t.id) + '">' + esc(t.name) + '</button>'; }).join('') + '</div>'); return; }
+    if (old) old.remove(); if (w) win(d, '', w.dataset.l173w, 0, view); else win(d, o.dataset.l173o, '', null, view); }, true);
+
+  /* a letter is one more line of the routing model, only while its own window or its routing is open */
+  jrModel = (function (orig) { return function (d, view) { var M = orig.apply(this, arguments); if (!on) return M; var l = one(d, on); if (l) M = M.concat([{ key: 'm:' + l.id, id: l.id, name: l.name, lane: 'Letters', state: l.done ? 'done' : 'now', can: !l.done && !l.back, ms: { id: l.id, lane: l.lane, values: { saved: 1 }, done: l.done }, other: '', no: l.no }]); return M; }; })(jrModel);
+  var k153Tr0 = k153Tr; k153Tr = function (d, id, view) { return /^ltr-/.test(id) ? routed(d, id, view) : k153Tr0(d, id, view); };
+  onPaper157 = (function (orig) { return function (id) { return /^(ltr-|-$)/.test(id) ? '' : orig.apply(this, arguments); }; })(onPaper157);
+  v90eRoute = (function (orig) { return function (d, view, key) { var k = String(key).slice(2); if (!/^ltr-/.test(k)) return orig.apply(this, arguments); on = k; try { return orig.apply(this, arguments); } finally { on = ''; } }; })(v90eRoute);
+  row167 = (function (orig) { return function (d, s, n, view) { return orig.apply(this, arguments) + rowsFor(d, s, view); }; })(row167);
+  jrTable = (function (orig) { return function (d, view, M) { var h = orig.apply(this, arguments), x = others(d, view, M); return x ? h.replace(/<\/div>\s*$/, x + '</div>') : h; }; })(jrTable);
+  kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, arguments); try { button(view); } catch (e) { console.warn('letters', e); } return r; }; })(kRecDraw);
+  k63Missing = (function (orig) { return function (x) { return orig.apply(this, arguments).concat(((x && x.ltrNeed) || []).map(function (n) { return 'Letter: ' + n; })); }; })(k63Missing);
+
+  /* ---------- Supervisors: a page of their own (Master data is for the Admin) ---------- */
+  var view = document.createElement('div'); view.id = 'ltrView'; view.className = 'view hidden'; $('supView').parentNode.appendChild(view);
+  function menu() { var nav = $('tnav'); if (!nav || !S.user) return; var b = nav.querySelector('button[data-v="ltr"]'); if (!sup() || adm()) { if (b) b.remove(); return; }
+    var at = nav.querySelector('button[data-v="inc"]') || nav.querySelector('button[data-v="rep"]');
+    if (!b) { b = document.createElement('button'); b.type = 'button'; b.className = 'ktab'; b.dataset.v = 'ltr'; b.title = 'Letter templates'; b.innerHTML = '<svg class="lki" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 6h17v12h-17z"/><path d="m4 6.5 8 6.5 8-6.5"/></svg><span class="lbl">Letter templates</span>'; }
+    if (at && at.parentNode === nav) { if (at.nextSibling !== b) nav.insertBefore(b, at.nextSibling); } else if (!b.parentNode) nav.appendChild(b); if (S.view === 'ltr') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+  function page() { view.innerHTML = '<div class="d9head"><h1>Letter templates</h1><p>A saved letter appears on every PR at the milestone you choose.</p></div><div class="d9ltr l173"></div>'; mount(view.querySelector('.l173')); }
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments); view.classList.toggle('hidden', S.view !== 'ltr'); document.body.classList.toggle('ltrfull', S.view === 'ltr'); menu(); return r; }; })(markTabs);
+  setView = (function (orig) { return function (v) { if (v === 'ltr' && !sup()) v = 'home'; var was = S.view, r = orig.call(this, v); if (v === 'ltr' && S.view === 'ltr' && was !== 'ltr') { X = null; sel = qy = ''; page(); } return r; }; })(setView);
+  start = (function (orig) { return function () { X = null; sel = qy = ''; view.innerHTML = ''; return orig.apply(this, arguments).then(function (x) { try { menu(); setTimeout(menu, 400); if (S.view === 'ltr') { if (sup()) page(); else setView('home'); } } catch (e) { console.warn('letters menu', e); } return x; }); }; })(start);
+  var remote = window.kfbRemoteChange;
+  window.kfbRemoteChange = function () { if (remote) remote.apply(this, arguments); if (S.token && box && box.isConnected && box.getClientRects().length && !document.querySelector('.kov')) load(); };
+  return { mount: mount, open: win };
+})();
+</script><!--/letters-->
 <script>
 /* ============ v172: every open screen shows what other people saved, without a refresh ============
    The database already tells each open KAIROS when someone saves, and only the changed records are fetched (into memory). This part
@@ -23316,7 +23710,7 @@ body.incfull #appView .nw-footer{display:none}
     want = null; hold = Date.now() + 250; keep($(v === 'post' ? 'aftView' : 'assessView'), v === 'post' ? renderPost : renderAssessDetail);
   }
   /* a milestone window: opened again on the same tab when its step or its routing moved and nothing was typed in it */
-  var facts = function (d, id) { var x = (d.ms || []).filter(function (y) { return y.id === id; })[0]; return JSON.stringify([x, (d.tr || []).filter(function (t) { return t.step === id; }), (d.g167 || {})[id], id === 'spaf' ? d.spaf : 0]); };
+  var facts = function (d, id) { var x = (d.ms || []).concat((d.ltr || {}).list || []).filter(function (y) { return y.id === id; })[0]; return JSON.stringify([x, (d.tr || []).filter(function (t) { return t.step === id; }), (d.g167 || {})[id], id === 'spaf' ? d.spaf : 0]); };
   k63Form = (function (orig) { return function (d, c) { var F = orig.apply(this, arguments), w = F && F.w; if (!w || !c.reopen || !d.pr || !c.id) return F;
     var base = JSON.stringify(c.V), touch = function () { w._touch172 = 1; };
     setTimeout(function () { if (!w._touch172) base = JSON.stringify(c.V); }, 0); w.addEventListener('input', touch, true); w.addEventListener('change', touch, true);
@@ -23335,7 +23729,7 @@ body.incfull #appView .nw-footer{display:none}
   }
 
   /* ---- the other screens, each from its own loader ---- */
-  var quiet = { dash: 1, home: 1, num: 1, assess: 1, slips: 1, cal: 1, inc: 1 };   // these follow the register or have their own live hook
+  var quiet = { dash: 1, home: 1, num: 1, assess: 1, slips: 1, cal: 1, inc: 1, ltr: 1 };   // these follow the register or have their own live hook
   function perf() { var w = document.querySelector('.kov .kpx'); if (!w || windows().length > 1 || (w.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) return false;
     var k = pxDraw; pxDraw = function () {}; try { pxLoad(); } finally { pxDraw = k; } return true; }
   function screen() {
