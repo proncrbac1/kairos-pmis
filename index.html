@@ -581,7 +581,7 @@ function rows0_(name) {
       if (!head[j]) continue;
       var v = vals[i][j];
       if (v instanceof Date) v = Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
-      o[head[j]] = (typeof v === 'string') ? v.trim().replace(/direct canvass(ing)?/gi, 'Direct Contracting') : v;
+      o[head[j]] = (typeof v === 'string') ? v.trim().replace(/direct canvass(ing)?/gi, 'Direct Contracting').replace(/^(\d+ papers · to )(?!post-procurement)[^·]+?( · conforme .*)?$/, '$1post-procurement$2') : v;
     }
     out.push(o);
   }
@@ -814,7 +814,7 @@ function registerView_(reg) {
   return reg.slice().sort(function (a, b) {
     return (Number(b.Year) - Number(a.Year)) || (Number(b.Seq) - Number(a.Seq));
   }).filter(function (r, i) { return i < 500 || [ST.DONE, ST.CANC, ST.RTSEU, ST.PETTYDONE].indexOf(r.Status) < 0; }).map(function (r) { var o = publicPR_(r);   // v61: open PRs are never cut off if (pb[r.PR_No]) o.Papers_Back = pb[r.PR_No];
-    if (r.Processed_At) { try { var jt = jturnOf_(r.PR_No); if (jt) o.Turn = { h: jt.handedAt || '', hb: jt.handedBy || '', r: jt.receivedAt || '', rb: jt.receivedBy || '', c: jt.conformed || '', sb: (jt.sentBack || []).length, coa: (function () { var m = msRows_(r.PR_No).coatx; return m ? (jsonOf_(m.Data).date || '') : ''; })() }; } catch (e) {} }
+    if (r.Processed_At) { try { var jt = jturnOf_(r.PR_No); if (jt) o.Turn = { h: jt.handedAt || '', to: jt.receivedAt ? [] : postWho_(), hb: jt.handedBy || '', r: jt.receivedAt || '', rb: jt.receivedBy || '', c: jt.conformed || '', sb: (jt.sentBack || []).length, coa: (function () { var m = msRows_(r.PR_No).coatx; return m ? (jsonOf_(m.Data).date || '') : ''; })() }; } catch (e) {} }
     if (r.Status === ST.PROC || r.Status === ST.ACK) { try { var c167 = can167_(r); if (c167.a.length) o.Can = c167.a; if (c167.p.length) o.PCan = c167.p; o.N167 = 1; if (templateOf_(r.Mode) === 'lov') o.Ev = msValues_(r.PR_No, 'rfql').evfrom || ''; } catch (e) {} }   // v167
     if (r.Status === ST.PROC) { try { var r1 = msRows_(r.PR_No).round1; if (r1) { o.Canvass_Round = 2; if (jsonOf_(r1.Data).rfqRedone !== 'Yes') o.Rfq_R2 = 'Yes'; } } catch (e) {} }
     if (r.Status === ST.ACK || (r.Status === ST.PROC && !r.Routing_Slip)) { try { var tp = templateOf_(r.Mode); if (step1Done_(tp, docsOf_(r.PR_No), r.PR_No) && (!needsRfqSup_(tp) || rfqSupOf_(r.PR_No).length >= 3)) o.Rfq_Ready = 'Yes'; } catch (e) {} }
@@ -3470,7 +3470,14 @@ function saveSpafV1_(token, prNo, rec, note) {
 
 /* v59: turnover of the conformed contract to post-procurement. One PR_Milestones row "jturn" per PR.
    Data = { docs:[{name,pages,on}], remarks, conformed, handedAt, handedBy, to, receivedAt, receivedBy, sentBack:[{at,by,note}] } */
-function jturnOf_(prNo) { var m = msRows_(prNo).jturn; return m ? jsonOf_(m.Data) : null; }
+/* who receives a turnover: the people whose main job is post-procurement (not also RP, Processor, Supervisor or Admin); if nobody fits, everyone with the role */
+function postWho_() {
+  var P = rowsRO_(TAB.users).filter(function (x) { return x.Name && isYes_(x.Active === undefined || x.Active === '' ? 'Yes' : x.Active); }).map(function (x) { return { n: String(x.Name), r: String(x.Roles || '').split(/\s*,\s*/) }; }).filter(function (x) { return x.r.indexOf('Post-procurement') >= 0; });
+  var M = P.filter(function (x) { return !['RP', 'Processor', 'Supervisor', 'Admin'].some(function (k) { return x.r.indexOf(k) >= 0; }); });
+  return (M.length ? M : P).map(function (x) { return x.n; });
+}
+/* the name is read fresh while the turnover waits, so one saved earlier under another name shows the right person */
+function jturnOf_(prNo) { var m = msRows_(prNo).jturn, d = m ? jsonOf_(m.Data) : null; if (d && d.handedAt) d.to = d.receivedAt ? d.receivedBy || d.to : postWho_().join(' or ') || 'Post-procurement'; return d; }
 function conformedOf_(prNo) { var rows = msRows_(prNo), c = '';
   ['issue', 'conform', 'contract', 'noa', 'order'].forEach(function (k) { if (!c && rows[k]) c = jsonOf_(rows[k].Data).conformed || ''; }); return c; }
 function putJturn_(prNo, d, at) { var m = msRows_(prNo).jturn, js = JSON.stringify(d);
@@ -3486,11 +3493,11 @@ function turnOver(token, prNo, o) {
     if (d.receivedAt) throw new Error('Post-procurement already received this turnover.');
     var docs = (Array.isArray(o.docs) ? o.docs : []).slice(0, 40).map(function (x) { return { name: String(x.name || '').slice(0, 160), pages: String(x.pages || '').replace(/[^0-9]/g, '').slice(0, 4), on: !!x.on }; }).filter(function (x) { return x.name; });
     if (!docs.some(function (x) { return x.on; })) throw new Error('Tick the papers in the folder first.');
-    var to = (rows_(TAB.users) || []).filter(function (x) { return String(x.Roles || '').indexOf('Post-procurement') >= 0 && isYes_(x.Active === undefined ? 'Yes' : x.Active); }).map(function (x) { return x.Name; })[0] || 'Post-procurement';
+    var who = postWho_(), to = who.join(' or ') || 'Post-procurement';
     Object.assign(d, { docs: docs, remarks: String(o.remarks || '').slice(0, 500), conformed: conformedOf_(prNo), handedAt: at, handedBy: u.name, to: to });
     putJturn_(prNo, d, at);
     putRow_(TAB.reg, r._row, { Updated_By: u.name, Updated_At: at });
-    log_(u.name, prNo, 'Turned over to post-procurement', docs.filter(function (x) { return x.on; }).length + ' papers · to ' + to + (d.conformed ? ' · conforme ' + d.conformed : ''));
+    log_(u.name, prNo, 'Turned over to post-procurement', docs.filter(function (x) { return x.on; }).length + ' papers · to post-procurement' + (who.length ? ' (' + to + ')' : '') + (d.conformed ? ' · conforme ' + d.conformed : ''));
     return full_(findPR_(prNo));
   });
 }
@@ -15165,6 +15172,7 @@ function k59Coa(T) { if (!T || !T.r) return null; var rc = String(T.r).slice(0, 
   return { rc: rc, due: due, out: out, n: n, late: n > 5, cls: out ? (n > 5 ? 'r' : 'g') : n > 5 ? 'r' : n >= 4 ? 'a' : 'g', txt: out ? (n > 5 ? '✓ out ' + fmtDate(out) + ' · ' + (n - 5) + ' day' + (n - 5 === 1 ? '' : 's') + ' late' : '✓ out ' + fmtDate(out) + ' · day ' + n) : n > 5 ? 'Day ' + n + ' · ' + (n - 5) + ' day' + (n - 5 === 1 ? '' : 's') + ' late' : 'Day ' + n + ' of 5 · due ' + fmtDate(due) }; }
 function k59Hand(T) { if (!T || !T.h) return null; var c = T.c || '', h = String(T.h).slice(0, 10), n = c ? k59Wd(c, h) : null; return { h: h, n: n, ok: n === null || n <= 0, txt: n === null ? '' : n <= 0 ? 'same day ✓' : n + ' day' + (n === 1 ? '' : 's') + ' late' }; }
 function k59Badge(o) { return o ? '<span class="k59b ' + o.cls + '">' + esc(o.txt) + '</span>' : ''; }
+function forMe59(T) { var me = String((S.user && S.user.name) || '').toLowerCase(); return !T || !T.to || !T.to.length || T.to.some(function (n) { return String(n).toLowerCase() === me; }); }
 function k59IsPost() { return S.user && (S.user.roles || []).indexOf('Post-procurement') >= 0; }
 /* ---------- processor: hand over the conformed contract ---------- */
 var K59_DOCS = ['Purchase Request', 'RFQ and quotations', 'PhilGEPS posting (if any)', 'Abstract of quotations', 'Documentary requirements', 'Notice of Award', 'PO / JO (conformed)', 'BUR / CAF (funded)', 'Technical specifications', 'Proof of email to the supplier'];
@@ -15201,7 +15209,7 @@ S.k59later = S.k59later || {};
 function k59Cards() {
   var box = $('k59cards'); if (!k59IsPost()) { if (box) box.remove(); return; }
   if (!box) { box = document.createElement('div'); box.id = 'k59cards'; document.body.appendChild(box); }
-  var inbox = S.reg.filter(function (r) { return r.Turn && r.Turn.h && !r.Turn.r; }), got = S.reg.filter(function (r) { return r.Turn && r.Turn.r && !r.Turn.coa && S.k59new && S.k59new[r.PR_No] && !S.k59later[r.PR_No]; });
+  var inbox = S.reg.filter(function (r) { return r.Turn && r.Turn.h && !r.Turn.r && forMe59(r.Turn); }), got = S.reg.filter(function (r) { return r.Turn && r.Turn.r && !r.Turn.coa && S.k59new && S.k59new[r.PR_No] && !S.k59later[r.PR_No]; });
   box.innerHTML = inbox.map(function (r) { var h = k59Hand(r.Turn); return '<div class="k59c"><h4>Turnover for you · ' + esc(r.PR_No) + '</h4><p>' + esc(r.Turn.hb) + ' handed over the conformed contract and papers · ' + fmtDT(r.Turn.h) + (h && h.txt ? ' (conforme ' + fmtDate(r.Turn.c) + ' · ' + h.txt + ')' : '') + '. COA transmittal is due 5 working days after you receive it.</p><div class="b"><button type="button" class="btn" data-k59miss="' + esc(r.PR_No) + '">A paper is missing</button><button type="button" class="btn primary" data-k59rcv="' + esc(r.PR_No) + '">Receive</button></div></div>'; }).join('') +
     got.map(function (r) { var c = k59Coa(r.Turn); return '<div class="k59c g"><h4>Received · ' + esc(r.PR_No) + '</h4><p>COA transmittal due <b>' + fmtDate(c.due) + '</b> (5 working days).</p><div class="b"><button type="button" class="btn" data-k59later="' + esc(r.PR_No) + '">Later</button><button type="button" class="btn primary" data-k59coa="' + esc(r.PR_No) + '">Do the COA transmittal now ▸</button></div></div>'; }).join('');
 }
@@ -19795,7 +19803,7 @@ body.lk-mini #lkSide .mwmd{display:none}
       out.push({ key: 'p|' + p.id, kind: 'paper', p: p, no: p.pr, title: p.particulars || '', papers: p.doc, act: v92Next(p), days: v92Days(v92Since(p)), mine: v91IsRP() && !waiting, who: 'the RP' });
     });
     if (k59IsPost()) S.reg.forEach(function (r) { if (r.Turn && r.Turn.h && !r.Turn.r && r.Status !== ST.CANC)
-      out.push({ key: 'h|' + r.PR_No, kind: 'turn', r: r, no: r.PR_No, title: r.Particulars || '—', act: 'Receive', days: v92Days(r.Turn.h), mine: true, since: r.Turn.h, who: r.Turn.hb }); });
+      out.push({ key: 'h|' + r.PR_No, kind: 'turn', r: r, no: r.PR_No, title: r.Particulars || '—', act: forMe59(r.Turn) ? 'Receive' : 'Waiting for ' + r.Turn.to.join(' or ') + ' to receive', days: v92Days(r.Turn.h), mine: forMe59(r.Turn), since: r.Turn.h, who: r.Turn.hb }); });
     return out;
   }
   function tabs(all) {
@@ -19845,7 +19853,7 @@ body.lk-mini #lkSide .mwmd{display:none}
     if (x.kind === 'slips') return h + '<div class="mw-rows">' + x.list.map(function (t, i) { return '<div><span class="t"><b>' + esc(t.r.PR_No) + '</b><br>' + esc(t.r.Particulars || '—') + '</span>' + badge(t.days) + btn('data-mwsub="' + i + '"', 'Print') + '</div>'; }).join('') + '</div>';
     if (x.kind === 'person') return h + '<div class="mw-rows">' + x.list.map(function (y, i) { return '<div><span class="t"><b>' + esc(y.no) + '</b> ' + esc(y.title) + '<br>' + esc(y.act) + '</span>' + badge(y.days) + btn('data-mwsub="' + i + '"', 'Open') + '</div>'; }).join('') + '</div>';
     if (x.kind === 'turn') { var hand = k59Hand(r.Turn);
-      return h + next('Next action', 'Receive', btn('data-k59rcv="' + esc(x.no) + '"', 'Receive', 1) + btn('data-k59miss="' + esc(x.no) + '"', 'A paper is missing')) + stage(r) +
+      return h + next(x.mine ? 'Next action' : 'Waiting on others', x.act, btn('data-k59rcv="' + esc(x.no) + '"', 'Receive', x.mine) + btn('data-k59miss="' + esc(x.no) + '"', 'A paper is missing')) + stage(r) +
         dl([['From', x.who], ['Handed over', fmtDT(r.Turn.h)], ['Conforme', r.Turn.c ? fmtDate(r.Turn.c) + (hand && hand.txt ? ' · ' + hand.txt : '') : '']]); }
     if (x.kind === 'paper') { var p = x.p, wait = v92Step(p) === 4;
       return h + next(wait ? 'Waiting on others' : 'Next action', x.act, wait ? btn('data-mw="go"', 'Open') : btn('data-mw="go"', arrow(x.act), 1)) +
