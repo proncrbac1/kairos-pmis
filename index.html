@@ -4714,6 +4714,64 @@ function routeReady_(r, stepId, idx) {
 /* post-procurement starts only after the turnover is received (PRs processed before the turnover step existed keep the old way) */
 function turnoverIn_(r) { var j = jturnOf_(r.PR_No); if (j ? !j.receivedAt : String(r.Processed_At || '').slice(0, 10) >= '2026-12-20') throw new Error('Receive the turnover from the processor first.'); }
 var ROUTE_WRITE_ = false;
+/* ---------- Incidents and Risks: saving rules. One sheet of its own. The PR column is Ref_PR (not PR_No), so entries are kept apart from the PRs.
+   The sheet and its column names are made when the admin next opens KAIROS (kfbPrepare_). Entries are never deleted. ---------- */
+TAB.inc = 'Incidents';
+HEAD.inc = ['Id', 'Type', 'Date', 'Ref_PR', 'Stage', 'Category', 'Level', 'Likelihood', 'What', 'Effect', 'Handler', 'Target', 'Actions', 'Solved', 'Fix', 'Cause', 'Prevent', 'By', 'At', 'Updated_By', 'Updated_At', 'Rev'];
+var INC_STAGE_ = ['Receiving and assessment', 'RFQ and quotations', 'Abstract and award', 'BUR / CAF', 'PO / JO and conforme', 'Delivery or event', 'Inspection and payment', 'Not tied to a step'];
+var INC_CAT_ = ['Late delivery', 'Supplier backed out', 'Wrong or poor item', 'Missing or wrong document', 'Funds / BUR-CAF', 'No or few quotations', 'Failed verification', 'System or internet', 'Other'];
+var INC_LV_ = ['Low', 'Medium', 'High'];
+function incDay_(v) { var m = String(v || '').match(/^\d{4}-\d{2}-\d{2}/); return m ? m[0] : ''; }
+function incStaff_() { return rowsRO_(TAB.users).filter(function (x) { return x.Name && isYes_(x.Active === '' || x.Active === undefined ? 'Yes' : x.Active); }).map(function (x) { return String(x.Name); }); }
+function incRows_() { return tab_(TAB.inc) ? rows_(TAB.inc).filter(function (r) { return r.Id; }) : []; }
+function incData_(u) {
+  var prs = {};
+  rowsRO_(TAB.reg).forEach(function (r) { if (r.PR_No) prs[r.PR_No] = { item: String(r.Particulars || ''), off: String(r.Office || ''), eu: String(r.End_User || ''), abc: Number(r.ABC) || 0, proc: String(r.Processor || '') }; });
+  return { ready: !!tab_(TAB.inc), today: today_(), me: u.name, staff: incStaff_(), prs: prs, stages: INC_STAGE_, cats: INC_CAT_, levels: INC_LV_,
+    entries: incRows_().map(function (r) {
+      return { id: String(r.Id), type: String(r.Type), date: incDay_(r.Date), pr: String(r.Ref_PR || ''), stage: String(r.Stage || ''), cat: String(r.Category || ''), lv: String(r.Level || ''), like: String(r.Likelihood || ''),
+        what: String(r.What || ''), effect: String(r.Effect || ''), by: String(r.Handler || ''), due: incDay_(r.Target), acts: jsonOf_(r.Actions).a || [], solved: incDay_(r.Solved),
+        fix: String(r.Fix || ''), cause: String(r.Cause || ''), prev: String(r.Prevent || ''), rev: Number(r.Rev) || 1 };
+    }) };
+}
+function getIncidents(token) { return incData_(auth_(token)); }
+/* New entry, or a change. Actions are only ever added, so one person's save cannot drop another's. */
+function saveIncident(token, rec) {
+  var u = auth_(token); rec = rec || {};
+  var txt = function (v, n) { return String(v == null ? '' : v).trim().slice(0, n); };
+  var day = function (v, what) { v = txt(v, 10); if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(what + ' is not a valid date.'); return v; };
+  var pick = function (v, L) { v = txt(v, 60); return L.indexOf(v) >= 0 ? v : ''; };
+  return withLock_(function () {
+    if (!tab_(TAB.inc)) throw new Error('The log is not ready yet. Ask the admin to open KAIROS once, then try again.');
+    var all = incRows_(), cur = null;
+    if (rec.id) {
+      cur = all.filter(function (x) { return x.Id === rec.id; })[0];
+      if (!cur) throw new Error('That entry was not found.');
+      if ((Number(cur.Rev) || 1) !== Number(rec.rev)) throw new Error('Someone else changed ' + rec.id + ' while you had it open. Close the window and open it again.');
+    }
+    var type = cur ? String(cur.Type) : rec.type === 'Risk' ? 'Risk' : 'Incident';
+    var o = { Date: day(rec.date, 'Date'), Ref_PR: txt(rec.pr, 20), Stage: pick(rec.stage, INC_STAGE_), Category: pick(rec.cat, INC_CAT_), Level: pick(rec.lv, INC_LV_), Likelihood: type === 'Risk' ? pick(rec.like, INC_LV_) : '',
+      What: txt(rec.what, 1000), Effect: txt(rec.effect, 300), Handler: txt(rec.by, 80), Target: day(rec.due, 'Target date'), Solved: day(rec.solved, 'Date solved'), Fix: txt(rec.fix, 1500), Cause: txt(rec.cause, 800), Prevent: txt(rec.prev, 800) };
+    if (!o.Date) throw new Error('Type the date.');
+    if (!o.What) throw new Error(type === 'Risk' ? 'Type what could happen.' : 'Type what happened.');
+    if (o.Ref_PR && !(cur && cur.Ref_PR === o.Ref_PR) && !rowsRO_(TAB.reg).some(function (r) { return r.PR_No === o.Ref_PR; })) throw new Error('PR ' + o.Ref_PR + ' was not found.');
+    if (o.Handler && !(cur && cur.Handler === o.Handler) && incStaff_().indexOf(o.Handler) < 0) throw new Error('Choose the staff who handles it.');
+    if (o.Solved && o.Solved < o.Date) throw new Error('The date solved cannot be before the date of the entry.');
+    var acts = cur ? (jsonOf_(cur.Actions).a || []) : [];
+    (Array.isArray(rec.addActs) ? rec.addActs : []).forEach(function (a) { var w = txt(a && a[1], 300); if (w) acts.push([day(a[0], 'Date of the action') || today_(), w, u.name]); });
+    if (acts.length > 60) throw new Error('This entry already has the most actions it can hold (60).');
+    o.Actions = JSON.stringify({ a: acts }); o.Updated_By = u.name; o.Updated_At = now_();
+    var id = rec.id;
+    if (cur) { o.Rev = (Number(cur.Rev) || 1) + 1; putRow_(TAB.inc, cur._row, o); }
+    else {
+      var pre = (type === 'Risk' ? 'RSK' : 'INC') + '-' + today_().slice(2, 4) + '-';
+      var n = all.reduce(function (m, x) { return String(x.Id).indexOf(pre) === 0 ? Math.max(m, Number(String(x.Id).slice(pre.length)) || 0) : m; }, 0) + 1;
+      id = pre + ('00' + n).slice(-Math.max(3, String(n).length));
+      o.Id = id; o.Type = type; o.By = u.name; o.At = now_(); o.Rev = 1; addRow_(TAB.inc, o);
+    }
+    var x = incData_(u); x.saved = id; return x;
+  });
+}
 /* ---------- Team calendar: saving rules. One sheet of its own (no PR_No column, so it is kept apart from the PRs).
    The sheet and its column names are made when the admin next opens KAIROS (kfbPrepare_). Rows are never deleted, only marked Removed.
    Leave keeps the name and the dates only. ---------- */
@@ -5195,7 +5253,7 @@ function kfbStartFresh(token, confirmText) {
 }
 
 
-    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
+    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getIncidents:getIncidents,saveIncident:saveIncident,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -22470,5 +22528,344 @@ body.calfull #appView .nw-footer{display:none}
 .mw dt{font-size:11px}.mw-next small{font-size:10px}
 #appView td small,#appView td .muted,.kov .kwin td .muted,#appView p.sub,#appView .qsub,#appView .v47foot,#appView .v47foot span,#appView .v47c,#appView .krh .muted,#appView .kdsf span,#appView .dt-foot .muted,#appView .nw-footer,#appView .nw-footer span{font-size:11px!important}
 </style><!--/textsize-->
+<style id="inccss">
+/* Incidents and Risks page */
+#incView.hidden{display:none!important}
+#incView,#incVeil,#incToast{font-size:11px;line-height:1.35;color:var(--ink)}
+#incView *,#incVeil *{box-sizing:border-box;min-width:0}
+#incView [hidden]{display:none!important}
+body.v25.incfull #appView .appmain{overflow:hidden}
+body.v25.incfull #appView main{flex:1 1 0!important;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:8px 12px!important}
+body.v25.incfull #appView #incView:not(.hidden){flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:8px;width:100%;margin:0}
+body.incfull #appView .nw-footer{display:none}
+#appView #incView button,#incVeil button{font:inherit;font-size:11px;color:var(--ink);cursor:pointer;margin:0;min-height:0;box-shadow:none;letter-spacing:0;text-transform:none;width:auto}
+#appView #incView .iwb,#incVeil .iwb{height:26px;padding:0 11px;border:1px solid var(--btn-line);border-radius:6px;background:var(--card);white-space:nowrap}
+#appView #incView .iwb.pri,#incVeil .iwb.pri{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+#appView #incView .iwb:disabled{opacity:.45;cursor:default}
+#appView #incView select,#appView #incView input,#incVeil select,#incVeil input,#incVeil textarea{font:inherit;font-size:11px;color:var(--ink);height:26px;border:1px solid var(--btn-line);border-radius:6px;background:var(--card);padding:0 6px;width:100%;margin:0;min-height:0}
+#incVeil textarea{height:auto;padding:5px 6px;resize:vertical}
+#appView #incView h1{margin:0;font-size:15px;color:var(--ink);flex:none}
+#incView .iwkpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;flex:none}
+#incView .iwk{border:1px solid var(--line);border-radius:8px;background:var(--card);padding:8px 10px}
+#incView .iwk span{display:block;color:var(--muted);font-size:10px}#incView .iwk b{font-size:16px;font-weight:400}#incView .iwk.main b{font-weight:700;color:var(--accent)}
+#incView .iwpanel{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#incView .iwbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);flex:none}
+#incView .sp,#incVeil .sp{flex:1}
+#appView #incView .iwbar select{width:auto}#appView #incView .iwbar input{width:220px}
+#incView .iwseg{display:flex;border:1px solid var(--btn-line);border-radius:6px;overflow:hidden}
+#appView #incView .iwseg button{height:24px;border:0;border-right:1px solid var(--line);border-radius:0;background:none;padding:0 10px}#appView #incView .iwseg button:last-child{border:0}#appView #incView .iwseg button.on{background:var(--accent);color:var(--on-accent)}
+#incView .iwtw{flex:1;overflow:auto;min-height:70px}
+#incView table{width:100%;border-collapse:separate;border-spacing:0;margin:0;font-size:11px}
+#incView th,#incView td{padding:4px 8px;border:0;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap;height:26px}
+#incView th{position:sticky;top:0;background:var(--card);font-size:10px;font-weight:400;color:var(--muted);z-index:1;text-transform:none;letter-spacing:0}
+#incView td.desc{max-width:280px;overflow:hidden;text-overflow:ellipsis}
+#incView tbody tr{cursor:pointer}#incView tbody tr:hover td{background:var(--hover)}#incView tbody tr.sel td{background:color-mix(in srgb,var(--accent) 18%,var(--card))}
+#incView .g,#incView td.g{color:var(--good)}#incView .a,#incView td.a{color:var(--warn)}#incView .r,#incView td.r{color:var(--bad)}#incView .m,#incVeil .m,#incView td.m{color:var(--muted)}
+#incView .iwempty{padding:30px;text-align:center;color:var(--muted)}
+#incView .iwpv{flex:none;max-height:44%;overflow:auto;border-top:2px solid var(--accent);padding:8px 10px}
+#incView .iwpvh{display:flex;gap:8px;align-items:center;margin-bottom:6px}#incView .iwpvh b{font-size:12px}
+#incView .iwcols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px 18px;overflow-wrap:anywhere}
+#incView h3,#incVeil h3{margin:0 0 3px;font-size:10px;font-weight:400;color:var(--muted);text-transform:none;letter-spacing:0}
+#incVeil h3{margin-top:10px}
+#incView dl,#incVeil dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:1px 8px}#incView dt,#incVeil dt{color:var(--muted);font-weight:400}#incView dd,#incVeil dd{margin:0}
+#incView .iwcols p{margin:0 0 3px}
+#incVeil{position:fixed;inset:0;background:var(--veil,rgba(0,0,0,.55));display:flex;align-items:center;justify-content:center;padding:10px;z-index:80}
+#incVeil[hidden]{display:none}
+#incVeil .iwdlg{width:470px;max-width:100%;height:500px;max-height:100%;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#incVeil .iwdlg.small{height:auto;width:400px}
+#incVeil .iwdlg[aria-busy]{opacity:.7;pointer-events:none}
+#incVeil .iwdh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;background:var(--hover);font-size:13px}
+#incVeil .iwdh span{margin-left:auto;font-size:11px;color:var(--accent)}#incVeil .iwdh button{border:0;background:none;font-size:16px}
+#incVeil .iwtabs{display:flex;border-bottom:1px solid var(--line);padding:0 6px;flex:none;overflow:auto}
+#incVeil .iwtabs button{border:0;border-radius:0;background:none;padding:8px 10px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}#incVeil .iwtabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+#incVeil .iwdb{flex:1;overflow:auto;padding:10px 12px}
+#incVeil .iwtwo{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#incVeil .iwtwo label{display:flex;flex-direction:column;gap:2px;color:var(--muted);font-size:10px;margin:0;font-weight:400;text-transform:none;letter-spacing:0}#incVeil .iwtwo .w{grid-column:1/-1}
+#incVeil .iwref{grid-column:1/-1;border:1px solid var(--line);border-radius:6px;padding:6px 8px;overflow-wrap:anywhere}
+#incVeil .iwact{display:flex;gap:8px;padding:4px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}#incVeil .iwact span{color:var(--muted);flex:none;width:72px}
+#incVeil .iwadd{display:grid;grid-template-columns:126px 1fr auto;gap:6px;margin-top:8px}
+#incVeil .iwdf{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--line)}
+#incVeil .iwnote{padding:12px;line-height:1.6}#incVeil .iwnote ul{margin:4px 0;padding-left:18px}
+#incToast{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:7px 12px;border-radius:6px;display:none;width:max-content;max-width:92vw;z-index:95}
+@media(max-width:900px){#incView .iwcols{grid-template-columns:1fr 1fr}}
+@media(max-width:860px){
+ body.v25.incfull #appView .appmain{overflow:visible}
+ body.v25.incfull #appView main{flex:none!important;overflow:visible;display:block}
+ body.v25.incfull #appView #incView:not(.hidden){flex:none}
+ #incView .iwkpis{grid-template-columns:1fr 1fr}#incView .sp{display:none}#incView .iwseg{width:100%}#appView #incView .iwseg button{flex:1;height:34px}
+ #appView #incView .iwbar select,#appView #incView .iwbar input{width:100%}
+ #appView #incView select,#appView #incView input,#incVeil select,#incVeil input,#incVeil textarea{font-size:16px!important}
+ #appView #incView select,#appView #incView input,#incVeil select,#incVeil input,#appView #incView .iwb,#incVeil .iwb{height:36px}
+ #incView .iwtw{max-height:50vh}#incView .hm{display:none}#incView td.desc{max-width:130px}#incView th,#incView td{padding:4px 5px}
+ #incView .iwpv{max-height:none}#incView .iwcols,#incVeil .iwtwo{grid-template-columns:1fr}
+ #incVeil .iwdlg{height:100%}#incVeil .iwdlg.small{height:auto}#incVeil .iwadd{grid-template-columns:1fr auto}#incVeil .iwadd input[type=date]{grid-column:1/-1}
+}
+</style>
+<script>
+/* Incidents and Risks page, per the approved mockup (2 Jan 2027). Saving rules are on the saving side (getIncidents, saveIncident). */
+(function () {
+  var X = null, type = '', flt = 'x', query = '', sel = null, D = null, tab = 0, dirty = false, busy = false;
+  var view = document.createElement('div'); view.id = 'incView'; view.className = 'view hidden'; $('supView').parentNode.appendChild(view);
+  var veil = document.createElement('div'); veil.id = 'incVeil'; veil.hidden = true; veil.innerHTML = '<div class="iwdlg" role="dialog" aria-modal="true"></div>'; document.body.appendChild(veil);
+  var tst = document.createElement('div'); tst.id = 'incToast'; tst.setAttribute('role', 'status'); document.body.appendChild(tst);
+  var dlg = veil.firstChild, q = function (s) { return view.querySelector(s); };
+  var us = function (v) { return v ? v.slice(5, 7) + '/' + v.slice(8, 10) + '/' + v.slice(0, 4) : ''; };
+  var money = function (n) { return Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  var toast = function (m) { tst.textContent = m; tst.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(function () { tst.style.display = 'none'; }, 3800); };
+  var solved = function (e) { return !!(e.solved && e.fix && e.by); };
+  var status = function (e) { return solved(e) ? 'Solved' : e.acts.length ? 'Being handled' : 'Open'; };
+  var days = function (e) { return Math.max(0, Math.round((new Date(solved(e) ? e.solved : X.today) - new Date(e.date)) / 864e5)); };
+  var over = function (e) { return !solved(e) && e.due && e.due < X.today; };
+  var lvc = function (v) { return v === 'High' ? 'r' : v === 'Medium' ? 'a' : 'm'; }, stc = function (v) { return v === 'Solved' ? 'g' : v === 'Being handled' ? 'a' : 'r'; };
+  var find = function (id) { return X && X.entries.filter(function (e) { return e.id === id; })[0]; };
+  var PR = function (no) { return (X && X.prs[no]) || null; };
+
+  function rows() {
+    var s = query.trim().toLowerCase();
+    return X.entries.filter(function (e) {
+      var p = PR(e.pr) || {};
+      return (!type || e.type === type) && (!flt || (flt === 'x' ? !solved(e) : status(e) === flt)) && (!s || [e.id, e.pr, p.item, p.off, p.eu, e.what, e.cat].join(' ').toLowerCase().indexOf(s) >= 0);
+    }).sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1; });
+  }
+  function shell() {
+    view.innerHTML = '<h1>Incidents and Risks</h1><div class="iwkpis"></div><section class="iwpanel"><div class="iwbar"><div class="iwseg"></div>' +
+      '<select aria-label="Status"><option value="">All statuses</option><option value="x">Not yet closed</option><option>Open</option><option>Being handled</option><option>Solved</option></select>' +
+      '<input type="search" placeholder="Search ID, PR no., item, office" aria-label="Search"><span class="sp"></span><button type="button" class="iwb pri" data-new>+ Log entry</button><button type="button" class="iwb" data-edit>Edit</button>' +
+      '<button type="button" class="iwb" data-print>Print / PDF</button><button type="button" class="iwb" data-xls>Excel</button></div><div class="iwtw"></div><div class="iwpv" hidden></div></section>';
+    q('select').value = flt; q('input').value = query;
+  }
+  function draw() {
+    if (!X || S.view !== 'inc') return;
+    if (!q('.iwbar')) shell();
+    var open = X.entries.filter(function (e) { return !solved(e); }), mon = X.entries.filter(function (e) { return solved(e) && e.solved.slice(0, 7) === X.today.slice(0, 7); });
+    q('.iwkpis').innerHTML = [['Open incidents', open.filter(function (e) { return e.type === 'Incident'; }).length, 'main'], ['Open risks', open.filter(function (e) { return e.type === 'Risk'; }).length], ['High, not yet closed', open.filter(function (e) { return e.lv === 'High'; }).length], ['Solved this month', mon.length]]
+      .map(function (k) { return '<div class="iwk ' + (k[2] || '') + '"><span>' + k[0] + '</span><b>' + k[1] + '</b></div>'; }).join('');
+    q('.iwseg').innerHTML = [['', 'All'], ['Incident', 'Incidents'], ['Risk', 'Risks']].map(function (s) { return '<button type="button" class="' + (type === s[0] ? 'on' : '') + '" data-t="' + s[0] + '">' + s[1] + '</button>'; }).join('');
+    var L = rows(), tw = q('.iwtw'), top = tw.scrollTop;
+    if (sel && !L.some(function (e) { return e.id === sel; })) sel = null;
+    tw.innerHTML = L.length ? '<table><thead><tr><th>ID</th><th>Date</th><th class="hm">PR no.</th><th>What happened</th><th class="hm">End-user</th><th>Level</th><th>Status</th><th class="hm">Days</th></tr></thead><tbody>' + L.map(function (e) {
+      var p = PR(e.pr);
+      return '<tr tabindex="0" data-id="' + esc(e.id) + '" class="' + (sel === e.id ? 'sel' : '') + '"><td>' + esc(e.id) + '</td><td>' + us(e.date).slice(0, 5) + '</td><td class="hm">' + esc(e.pr || '—') + '</td><td class="desc">' + esc(e.what) + '</td><td class="hm">' + esc((p && p.eu) || '—') + '</td><td class="' + lvc(e.lv) + '">' + esc(e.lv || '—') + '</td><td class="' + stc(status(e)) + '">' + status(e) + (over(e) ? ' · <span class="r">overdue</span>' : '') + '</td><td class="hm">' + days(e) + '</td></tr>';
+    }).join('') + '</tbody></table>' : '<div class="iwempty">' + (X.entries.length ? 'No entry matches. Change the status or the search.' : 'No entries yet. Press “+ Log entry” to record the first one.') + '</div>';
+    tw.scrollTop = top; q('[data-edit]').disabled = !sel; preview();
+  }
+  var dl = function (a) { return '<dl>' + a.filter(function (x) { return x[1]; }).map(function (x) { return '<dt>' + x[0] + '</dt><dd>' + esc(x[1]) + '</dd>'; }).join('') + '</dl>'; };
+  var refOf = function (e) { var p = PR(e.pr); return p ? [['PR no.', e.pr], ['Item', p.item], ['Office', p.off], ['End-user', p.eu], ['ABC', p.abc ? money(p.abc) : ''], ['Processor', p.proc]] : e.pr ? [['PR no.', e.pr]] : []; };
+  function preview() {
+    var e = find(sel), pv = q('.iwpv'); pv.hidden = !e; if (!e) return;
+    var ref = refOf(e);
+    pv.innerHTML = '<div class="iwpvh"><b>' + esc(e.id) + '</b><span class="' + stc(status(e)) + '">' + status(e) + '</span><span class="sp"></span><button type="button" class="iwb" data-open>Open</button><button type="button" class="iwb" data-shut aria-label="Close preview">✕</button></div><div class="iwcols">' +
+      '<div><h3>Reference</h3>' + (ref.length ? dl(ref) : '<span class="m">Not tied to a PR</span>') + '</div>' +
+      '<div><h3>' + (e.type === 'Risk' ? 'What could happen' : 'What happened') + '</h3><p>' + esc(e.what) + '</p>' + dl([['Date', us(e.date)], ['Step', e.stage], ['Category', e.cat], ['Level', e.lv], ['Likelihood', e.like], ['Effect', e.effect]]) + '</div>' +
+      '<div><h3>Action taken</h3>' + (e.acts.length ? e.acts.map(function (a) { return '<p><span class="m">' + us(a[0]).slice(0, 5) + '</span> ' + esc(a[1]) + '</p>'; }).join('') : '<p class="m">Nothing logged yet</p>') + dl([['Handled by', e.by], ['Target', solved(e) ? '' : us(e.due)]]) + '</div>' +
+      '<div><h3>How it was solved</h3>' + (solved(e) ? '<p>' + esc(e.fix) + '</p>' + dl([['Solved', us(e.solved)], ['Cause', e.cause], ['Prevent next time', e.prev]]) : '<p class="m">Not yet solved</p>') + '</div></div>';
+  }
+
+  /* ---------- the window ---------- */
+  var ready = function () { if (!X) return false; if (!X.ready) toast('The log is not ready yet. Ask the admin to open KAIROS once.'); return X.ready; };
+  function openWin(e) {
+    if (!ready()) return;
+    D = e ? JSON.parse(JSON.stringify(e)) : { id: '', type: 'Incident', date: X.today, pr: '', stage: '', cat: '', lv: '', like: '', what: '', effect: '', by: '', due: '', acts: [], solved: '', fix: '', cause: '', prev: '', rev: 0 };
+    D.addActs = []; tab = 0; dirty = false; form();
+  }
+  var opts = function (a, v, blank) { if (v && a.indexOf(v) < 0) a = [v].concat(a); return (blank ? '<option value="">' + blank + '</option>' : '') + a.map(function (x) { return '<option' + (x === v ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); };
+  function form() {
+    var r = D.type === 'Risk', p = PR(D.pr), keep = dlg.querySelector('.iwdb'), top = keep ? keep.scrollTop : 0, b;
+    var f = function (l, h, w) { return '<label class="' + (w ? 'w' : '') + '">' + l + h + '</label>'; };
+    var sl = function (k, a, blank) { return '<select data-k="' + k + '">' + opts(a, D[k], blank) + '</select>'; };
+    var tx = function (k, ph, n, max) { return '<textarea data-k="' + k + '" rows="' + n + '" maxlength="' + max + '" placeholder="' + ph + '">' + esc(D[k]) + '</textarea>'; };
+    var dt = function (k) { return '<input type="date" data-k="' + k + '" value="' + esc(D[k]) + '">'; };
+    if (tab === 0) {
+      var nos = Object.keys(X.prs).sort().reverse(); if (D.pr && !p) nos.unshift(D.pr);
+      b = '<div class="iwtwo">' + (D.id ? f('Type', '<input value="' + D.type + '" disabled>') : f('Type', sl('type', ['Incident', 'Risk']))) + f(r ? 'Date noted' : 'Date it happened', dt('date')) +
+        f('PR no. (leave blank if none)', '<select data-k="pr"><option value="">No PR</option>' + nos.map(function (k) { return '<option value="' + esc(k) + '"' + (k === D.pr ? ' selected' : '') + '>' + esc(k + (X.prs[k] ? ' · ' + X.prs[k].item.slice(0, 40) : '')) + '</option>'; }).join('') + '</select>') + f('Step', sl('stage', X.stages, 'Choose…')) +
+        (p ? '<div class="iwref">' + dl([['Item', p.item], ['Office', p.off], ['End-user', p.eu], ['ABC', p.abc ? money(p.abc) : '']]) + '</div>' : '') +
+        f('Category', sl('cat', X.cats, 'Choose…')) + f(r ? 'Impact if it happens' : 'How serious', sl('lv', X.levels, 'Choose…')) + (r ? f('Likelihood', sl('like', X.levels, 'Choose…'), 1) : '') +
+        f(r ? 'What could happen' : 'What happened', tx('what', 'One or two sentences', 3, 1000), 1) + f('Effect on the PR or the office', '<input data-k="effect" maxlength="300" value="' + esc(D.effect) + '">', 1) + '</div>';
+    } else if (tab === 1) {
+      var line = function (a, n) { return '<div class="iwact"><span>' + us(a[0]) + '</span><div>' + esc(a[1]) + (n ? ' <i class="m">(not saved yet)</i>' : '') + '</div></div>'; };
+      b = '<div class="iwtwo">' + f('Handled by', sl('by', X.staff, 'Choose…')) + f('Target date to solve', dt('due')) + '</div><h3>' + (r ? 'Steps to prevent it' : 'Actions taken') + '</h3>' +
+        (D.acts.map(function (a) { return line(a); }).join('') + D.addActs.map(function (a) { return line(a, 1); }).join('') || '<div class="m">Nothing logged yet.</div>') +
+        '<div class="iwadd"><input type="date" id="iwad" value="' + X.today + '" aria-label="Date of action"><input id="iwat" maxlength="300" placeholder="What was done" aria-label="What was done"><button type="button" class="iwb" data-add>Add</button></div>';
+    } else {
+      b = '<div class="iwtwo">' + f(r ? 'Date closed' : 'Date solved', dt('solved')) + '<div></div>' + f(r ? 'Outcome (did it happen? how was it avoided?)' : 'How it was solved', tx('fix', 'What finally fixed it', 3, 1500), 1) + f('Cause', tx('cause', 'Why it happened', 2, 800), 1) + f('How to prevent it next time', tx('prev', 'What we will do differently', 2, 800), 1) + '</div>';
+    }
+    dlg.className = 'iwdlg';
+    dlg.innerHTML = '<div class="iwdh"><b>' + (D.id ? '' : 'New ') + D.type + '</b><span>' + esc(D.id || 'ID on save') + '</span><button type="button" data-x aria-label="Close">✕</button></div><div class="iwtabs">' +
+      ['1 ' + (r ? 'The risk' : 'What happened'), '2 Action', '3 ' + (r ? 'Outcome' : 'Resolution')].map(function (t, i) { return '<button type="button" class="' + (i === tab ? 'on' : '') + '" data-tab="' + i + '">' + t + '</button>'; }).join('') +
+      '</div><div class="iwdb">' + b + '</div><div class="iwdf"><span class="sp"></span>' + (tab < 2 ? '<button type="button" class="iwb" data-save="draft">Save</button><button type="button" class="iwb pri" data-save="next">Save and go to next tab</button>' : '<button type="button" class="iwb pri" data-save="final">Save</button>') + '</div>';
+    veil.hidden = false; dlg.querySelector('.iwdb').scrollTop = top;
+  }
+  function box(title, body, btns) { veil.hidden = false; dlg.className = 'iwdlg small'; dlg.innerHTML = '<div class="iwdh"><b>' + title + '</b></div><div class="iwnote">' + body + '</div><div class="iwdf"><span class="sp"></span>' + btns + '</div>'; }
+  var list = function (m) { return 'Still missing:<ul>' + m.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ul>'; };
+  function addAction() {
+    var t = dlg.querySelector('#iwat'); if (!t || !t.value.trim()) return false;
+    D.addActs.push([dlg.querySelector('#iwad').value || X.today, t.value.trim()]); t.value = ''; dirty = true; return true;
+  }
+  function save(how) {
+    if (busy) return;
+    var r = D.type === 'Risk', at = tab;
+    if (at === 1) addAction();          /* a typed action that was not yet added is kept */
+    var need = [[!D.date, 'Date'], [!D.stage, 'Step'], [!D.cat, 'Category'], [!D.lv, r ? 'Impact' : 'How serious'], [!D.what.trim(), r ? 'What could happen' : 'What happened']];
+    if (at === 2) need.push([!D.by, 'Handled by (tab 2)'], [!D.solved, r ? 'Date closed' : 'Date solved'], [!D.fix.trim(), r ? 'Outcome' : 'How it was solved']);
+    var miss = need.filter(function (x) { return x[0]; }).map(function (x) { return x[1]; });
+    if (!D.what.trim() || !D.date) return box('Not saved yet', list(miss), '<button type="button" class="iwb pri" data-back>Go back and fill in</button>');
+    busy = true; dlg.setAttribute('aria-busy', 'true');
+    call('saveIncident', S.token, D).then(function (x) {
+      busy = false; dlg.removeAttribute('aria-busy'); X = x; sel = x.saved; dirty = false;
+      var e = find(x.saved); D = JSON.parse(JSON.stringify(e)); D.addActs = [];
+      if (flt && (flt === 'x' ? solved(e) : status(e) !== flt)) flt = '';
+      type = ''; query = ''; shell(); draw();
+      if (miss.length) return box('Saved, but this step is not complete yet', list(miss), '<button type="button" class="iwb pri" data-back>Go back and fill in</button>');
+      if (how === 'draft') { form(); return toast(D.id + ' saved'); }
+      var done = at === 0 ? (r ? 'Risk recorded' : 'Incident recorded') : at === 1 ? 'Action recorded' : (r ? 'Risk closed' : 'Incident solved');
+      box('✓ ' + done, '<b>' + esc(D.id) + '</b>' + (D.pr ? ' · PR ' + esc(D.pr) : '') + '<br>Saved ' + us(X.today) + ', ' + new Date().toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Manila' }),
+        '<button type="button" class="iwb" data-x>Close</button>' + (at < 2 ? '<button type="button" class="iwb pri" data-go="' + (at + 1) + '">Go to the next step: ' + (at ? (r ? 'Outcome' : 'Resolution') : 'Action') + ' ▶</button>' : ''));
+    }).catch(function (e) { busy = false; dlg.removeAttribute('aria-busy'); if (e && e.session) return; box('Not saved', esc(e.message), '<button type="button" class="iwb pri" data-back>Go back</button>'); });
+  }
+  function close(force) {
+    if (busy) return;
+    if (dirty && force !== true) return box('Not yet saved', 'Your changes in this window are not saved.', '<button type="button" class="iwb" data-back>Go back</button><button type="button" class="iwb" data-discard>Discard</button>');
+    dirty = false; veil.hidden = true;
+  }
+  dlg.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'); if (!b) return; var d = b.dataset;
+    if ('x' in d) close();
+    else if ('discard' in d) close(true);
+    else if ('back' in d) form();
+    else if (d.tab != null || d.go != null) { if (tab === 1) addAction(); tab = +(d.tab != null ? d.tab : d.go); form(); }
+    else if ('add' in d) { if (addAction()) form(); else toast('Type what was done first.'); }
+    else if (d.save) save(d.save);
+  });
+  dlg.addEventListener('input', function (ev) { var k = ev.target.dataset.k; if (!k) return; D[k] = ev.target.value; dirty = true; if (k === 'type' || k === 'pr') form(); });
+
+  /* ---------- Excel and print preview (A4 landscape, black on white) ---------- */
+  var COLS = ['ID', 'Type', 'Date', 'PR no.', 'Item', 'Office', 'End-user', 'Step', 'Category', 'Level', 'Likelihood', 'What happened', 'Effect', 'Actions taken', 'Handled by', 'Target date', 'Status', 'Date solved', 'How it was solved', 'Cause', 'Prevent next time'];
+  function excel() {
+    var L = rows(); if (!L.length) return toast('Nothing to export.');
+    xlsxLoad().then(function () {
+      var A = [COLS].concat(L.map(function (e) { var p = PR(e.pr) || {}; return [e.id, e.type, us(e.date), e.pr, p.item || '', p.off || '', p.eu || '', e.stage, e.cat, e.lv, e.like, e.what, e.effect, e.acts.map(function (a) { return us(a[0]) + ' ' + a[1]; }).join('\n'), e.by, us(e.due), status(e), solved(e) ? us(e.solved) : '', e.fix, e.cause, e.prev]; }));
+      var ws = XLSX.utils.aoa_to_sheet(A), wb = XLSX.utils.book_new(); ws['!cols'] = COLS.map(function (c, i) { return { wch: [4, 7, 11, 12, 18, 19, 20].indexOf(i) >= 0 ? 34 : 14 }; });
+      XLSX.utils.book_append_sheet(wb, ws, 'Incidents and Risks'); XLSX.writeFile(wb, 'Incidents and Risks ' + X.today + '.xlsx');
+    }).catch(fail("Couldn't make the Excel file"));
+  }
+  var lib = null;
+  function h2p() {
+    return lib || (lib = new Promise(function (ok, no) { if (window.html2pdf) return ok(window.html2pdf); var sc = document.createElement('script'); sc.src = 'html2pdf.bundle.min.js';
+      sc.onload = function () { ok(window.html2pdf); }; sc.onerror = function () { lib = null; no(new Error('The PDF maker could not load. Check the internet connection.')); }; document.head.appendChild(sc); }));
+  }
+  var PAGE = 'width:1123px;height:793px;box-sizing:border-box;padding:34px 36px;background:#fff;color:#000;font:10px/1.35 Verdana,\'DejaVu Sans\',sans-serif;position:relative;overflow:hidden';
+  /* rows are measured, so a long entry is never cut off at the foot of a page */
+  function pages(L) {
+    var W = [88, 60, 132, 206, 62, 74, 208, 221];
+    var head = '<div style="font-size:15px;font-weight:700">Procurement Unit · Incidents and Risks</div><div style="margin:2px 0 10px">PRO NCR · As of ' + us(X.today) + ' · ' + (type ? type + 's' : 'Incidents and risks') + ' · ' + (flt === 'x' ? 'Not yet closed' : flt || 'All statuses') + (query.trim() ? ' · Search: ' + esc(query.trim()) : '') + '</div>';
+    /* plain blocks, not a <table>, so the screen's table styles never reach the paper */
+    var line = function (cells, css) { return '<div class="iwpr" style="display:flex;width:1051px;' + css + '">' + cells.map(function (c, i) { return '<div style="flex:none;width:' + W[i] + 'px;box-sizing:border-box;padding:4px 5px;overflow-wrap:anywhere">' + c + '</div>'; }).join('') + '</div>'; };
+    var th = line(['ID / Date', 'PR no.', 'Item / End-user', 'What happened', 'Level', 'Status', 'Action taken', 'How it was solved'], 'border-bottom:1.5px solid #333;font-weight:700');
+    var table = function (body) { return '<div>' + th + body + '</div>'; };
+    var tr = L.map(function (e) {
+      var p = PR(e.pr) || {};
+      return line(['<div style="font-weight:700">' + esc(e.id) + '</div><div>' + us(e.date) + '</div>', esc(e.pr || '—'), esc(String(p.item || '').slice(0, 120)) + (p.eu ? '<br>' + esc(p.eu) : ''), esc(e.what.slice(0, 500)) + (e.effect ? '<br>Effect: ' + esc(e.effect) : ''), esc(e.lv || '—'), status(e) + (over(e) ? ', overdue' : ''),
+        e.acts.slice(-4).map(function (a) { return us(a[0]).slice(0, 5) + ' ' + esc(a[1].slice(0, 160)); }).join('<br>') + (e.by ? '<br>Handled by: ' + esc(e.by) : ''), solved(e) ? us(e.solved) + ': ' + esc(e.fix.slice(0, 400)) + (e.prev ? '<br>Next time: ' + esc(e.prev.slice(0, 200)) : '') : ''], 'border-bottom:1px solid #bbb');
+    });
+    var m = document.createElement('div'); m.style.cssText = 'position:fixed;left:-20000px;top:0;visibility:hidden;width:1123px;font:10px/1.35 Verdana,\'DejaVu Sans\',sans-serif'; m.innerHTML = head + table(tr.join('')); document.body.appendChild(m);
+    var R = m.querySelectorAll('.iwpr'), hs = [].map.call(R, function (x) { return x.offsetHeight; }), top = R[0].offsetTop + hs[0]; m.remove();
+    var P = [], cur = [], used = top;
+    tr.forEach(function (row, i) { var h = hs[i + 1]; if (cur.length && used + h > 700) { P.push(head + table(cur.join(''))); cur = []; used = top; } cur.push(row); used += h; });
+    P.push(head + table(cur.join(''))); return P;
+  }
+  function canvases(L) {
+    return h2p().then(function (lb) {
+      var P = pages(L), done = [];
+      return P.reduce(function (chain, h, i) { return chain.then(function () {
+        var host = document.createElement('div'); host.style.cssText = 'position:fixed;left:0;top:0;z-index:-1;width:1123px;height:0;overflow:hidden';
+        var el = document.createElement('div'); el.style.cssText = PAGE; el.innerHTML = h + '<div style="position:absolute;right:36px;bottom:14px">Page ' + (i + 1) + ' of ' + P.length + '</div>';
+        host.appendChild(el); document.body.appendChild(host);
+        return lb().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }, html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 } }).from(el).toCanvas().get('canvas').then(function (c) { done.push(c); host.remove(); }, function (e) { host.remove(); throw e; });
+      }); }, Promise.resolve()).then(function () { return done; });
+    });
+  }
+  var fname = function (x) { return 'KAIROS incidents and risks ' + X.today + '.' + x; };
+  function saveAs(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000); }
+  function jpg(C) {
+    var all = document.createElement('canvas'); all.width = C[0].width; all.height = C.reduce(function (n, c) { return n + c.height; }, 0);
+    var g = all.getContext('2d'), y = 0; C.forEach(function (c) { g.drawImage(c, 0, y); y += c.height; });
+    all.toBlob(function (b) { saveAs(b, fname('jpg')); }, 'image/jpeg', .92);
+  }
+  function pdf(C) {
+    return h2p().then(function (lb) {
+      return lb().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' } }).from(document.createElement('div')).toPdf().get('pdf').then(function (p) {
+        while (p.internal.getNumberOfPages() > 1) p.deletePage(p.internal.getNumberOfPages());
+        C.forEach(function (c, i) { if (i) p.addPage('a4', 'landscape'); p.addImage(c.toDataURL('image/jpeg', .92), 'JPEG', 0, 0, 297, 209.8); });
+        saveAs(p.output('blob'), fname('pdf'));
+      });
+    });
+  }
+  /* same preview window as the Dashboard's (#glPv), so its screen and print looks apply */
+  function printPreview(btn) {
+    var L = rows(); if (!L.length) return toast('Nothing to print.');
+    btn.disabled = true;
+    canvases(L).then(function (C) {
+      var pv = document.createElement('div'); pv.id = 'glPv'; pv.setAttribute('role', 'dialog'); pv.setAttribute('aria-label', 'Print preview');
+      pv.innerHTML = '<div class="bar"><b>Print preview · ' + C.length + ' page' + (C.length > 1 ? 's' : '') + ' · A4 landscape</b><button type="button" class="btn primary" data-a="print">Print</button><button type="button" class="btn" data-a="jpg">Save JPG</button><button type="button" class="btn" data-a="pdf">Save PDF</button><button type="button" class="btn" data-a="close">Close</button></div><div class="pages"></div>';
+      C.forEach(function (c) { var im = new Image(); im.src = c.toDataURL('image/png'); im.alt = 'Report page'; pv.lastChild.appendChild(im); });
+      var onKey = function (e) { if (e.key === 'Escape') shut(); };
+      var shut = function () { pv.remove(); document.removeEventListener('keydown', onKey); };
+      var print = function () {
+        var pg = document.createElement('style'); pg.textContent = '@page{size:A4 landscape;margin:0}'; document.head.appendChild(pg); document.body.classList.add('gl-printing');
+        var after = function () { document.body.classList.remove('gl-printing'); pg.remove(); window.removeEventListener('afterprint', after); };
+        window.addEventListener('afterprint', after); window.print();
+      };
+      document.addEventListener('keydown', onKey);
+      pv.addEventListener('click', function (e) { var a = e.target.dataset.a; if (a === 'close') shut(); else if (a === 'jpg') jpg(C); else if (a === 'pdf') pdf(C).catch(fail("Couldn't make the PDF")); else if (a === 'print') print(); });
+      document.body.appendChild(pv);
+    }).catch(fail("Couldn't make the preview")).then(function () { btn.disabled = false; });
+  }
+
+  view.addEventListener('click', function (ev) {
+    var b = ev.target.closest('button'), tr = ev.target.closest('tr[data-id]');
+    if (tr) { sel = sel === tr.dataset.id ? null : tr.dataset.id; if (ev.detail > 1) sel = tr.dataset.id; draw(); if (ev.detail === 2) openWin(find(sel)); return; }
+    if (!b) return; var d = b.dataset;
+    if (d.t != null) { type = d.t; draw(); }
+    else if ('new' in d) openWin();
+    else if ('edit' in d || 'open' in d) openWin(find(sel));
+    else if ('shut' in d) { sel = null; draw(); }
+    else if ('print' in d) printPreview(b);
+    else if ('xls' in d) excel();
+  });
+  view.addEventListener('input', function (ev) { if (ev.target.type === 'search') { query = ev.target.value; draw(); } });
+  view.addEventListener('change', function (ev) { if (ev.target.tagName === 'SELECT') { flt = ev.target.value; draw(); } });
+  view.addEventListener('keydown', function (ev) { var tr = ev.target.closest('tr[data-id]'); if (tr && ev.key === 'Enter') { sel = tr.dataset.id; draw(); openWin(find(sel)); } });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !veil.hidden) close(); });
+
+  /* ---------- the menu and the page switch ---------- */
+  function load() {
+    if (!X) view.innerHTML = '<p class="iwempty">Loading…</p>';
+    call('getIncidents', S.token).then(function (x) { X = x; draw(); if (!x.ready) toast('The log is not ready yet. Ask the admin to open KAIROS once.'); })
+      .catch(function (e) { if (S.view === 'inc') { view.innerHTML = '<p class="iwempty">' + esc(e.message) + '</p>'; X = null; } });
+  }
+  function menu() {
+    var nav = $('tnav'); if (!nav || !S.user) return;
+    var b = nav.querySelector('button[data-v="inc"]'), rep = nav.querySelector('button[data-v="rep"]');
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'ktab'; b.dataset.v = 'inc'; b.title = 'Incidents and Risks';
+      b.innerHTML = '<svg class="lki" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17v.4"/></svg><span class="lbl">Incidents and Risks</span>';
+    }
+    if (rep && rep.parentNode === nav) { if (rep.nextSibling !== b) nav.insertBefore(b, rep.nextSibling); } else if (!b.parentNode) nav.appendChild(b);
+    if (S.view === 'inc') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments);
+    view.classList.toggle('hidden', S.view !== 'inc'); document.body.classList.toggle('incfull', S.view === 'inc'); if (S.view !== 'inc') { veil.hidden = true; dirty = false; } menu(); return r; }; })(markTabs);
+  setView = (function (orig) { return function (v) {
+    var was = S.view;
+    if (dirty && !veil.hidden && v !== 'inc') { toast('Save the entry first, or close it to discard.'); return; }
+    var r = orig.apply(this, arguments);
+    if (v === 'inc' && S.view === 'inc') { if (was !== 'inc') { X = null; view.innerHTML = ''; } load(); }
+    return r; }; })(setView);
+  start = (function (orig) { return function () { X = null; sel = null; type = ''; flt = 'x'; query = ''; veil.hidden = true; dirty = false; view.innerHTML = ''; return orig.apply(this, arguments).then(function (x) { try { menu(); setTimeout(menu, 400); if (S.view === 'inc') load(); } catch (e) { console.warn('incident menu', e); } return x; }); }; })(start);
+  var remote = window.kfbRemoteChange;
+  window.kfbRemoteChange = function () { if (remote) remote.apply(this, arguments); if (S.view === 'inc' && veil.hidden && S.token) load(); };
+})();
+</script><!--/incidents-->
 </body>
 </html>
