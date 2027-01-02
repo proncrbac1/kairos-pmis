@@ -114,7 +114,7 @@ function kfbSha256(str) {
           .then(function (pairs) { var docs = {}; pairs.forEach(function (p) { docs[keyOf(p[0])] = p[1]; }); return { docs: docs, v: d.v || 0 }; });
       });
     },
-    watch: function (cb, lost) { META.onSnapshot(function (s) { if (s.exists) cb(s.data().v || 0); }, function (e) { console.warn('watch', e, e && e.code); if (denied(e) && lost) lost(); }); },
+    watch: function (cb, lost) { var wait = 5000, go = function () { META.onSnapshot(function (s) { wait = 5000; if (s.exists) cb(s.data().v || 0); }, function (e) { console.warn('watch', e, e && e.code); if (denied(e)) { if (lost) lost(); return; } setTimeout(go, wait); wait = Math.min(wait * 2, 300000); }); }; go(); },
     setup: function (name, pass, docs, people) {
       // first run: the admin's sign-in, then the data, then the other sign-ins (demo PINs)
       return auth.createUserWithEmailAndPassword(window.KFB.emailOf(name), pass).then(function (c) {
@@ -5384,6 +5384,7 @@ function kfbStartFresh(token, confirmText) {
       SS.sheets[t] = new Sheet(t, rows);
     });
     PROPS = Object.assign({}, CURP['g:_props'], CURP['g:_work']);
+    Object.keys(CACHE).forEach(function (k) { if (/^(sup|lists):/.test(k)) delete CACHE[k]; });
     try { if (SRV.rcReset_) SRV.rcReset_(); } catch (e) {}
   }
   function setDocs(docs) { Object.keys(docs).forEach(function (k) { if (docs[k] == null) { delete CUR[k]; delete CURP[k]; } else { CUR[k] = docs[k]; CURP[k] = JSON.parse(docs[k]); } }); }
@@ -5408,12 +5409,12 @@ function kfbStartFresh(token, confirmText) {
       if (!ME || rolesOf(ME.name).indexOf('Admin') < 0) return;
       return Promise.resolve().then(function () { return exec('kfbPrepare_', []); }).catch(function (e) { console.warn('prepare', e); }).then(function () { if (PROPS.kfb_pub_done !== '2') return rebuildPubs().catch(function (e) { console.warn('pubs', e); }); }); });
   }
-  var WATCHING = false;
-  function watch() { if (WATCHING) return; WATCHING = true; STORE.watch(function (v) { if (v > V) { if (BUSY) PENDING = true; else catchUp(); } }, lostAccess); }
+  var WATCHING = false, SEEN = 0, RETRY = 0, WAIT = 4000;
+  function watch() { if (WATCHING) return; WATCHING = true; STORE.watch(function (v) { SEEN = v; if (v > V) { if (BUSY) PENDING = true; else catchUp(); } }, lostAccess); }
   /* v134: the database refused this person while the screen was open: they were switched off. */
   function lostAccess() { if (!ME) return; ME = null; try { sessionStorage.setItem('kfb:msg', 'Your access was switched off. Ask the admin.'); sessionStorage.removeItem('kt'); } catch (e) {} STORE.signOut().catch(function () {}).then(function () { location.reload(); }); }
   function catchUp() {
-    QUEUE = QUEUE.then(function () { return STORE.fetchSince(V).then(function (r) { if (r.full) { CUR = {}; CURP = {}; } setDocs(r.docs); V = r.v; rebuild(); bumpPulse(); if (window.kfbRemoteChange) try { window.kfbRemoteChange(); } catch (e) {} }); }).catch(function (e) { console.warn('catch up', e); if (e && e.code === 'permission-denied') lostAccess(); });
+    QUEUE = QUEUE.then(function () { return STORE.fetchSince(V).then(function (r) { if (r.full) { CUR = {}; CURP = {}; } setDocs(r.docs); V = r.v; rebuild(); bumpPulse(); WAIT = 4000; if (window.kfbRemoteChange) try { window.kfbRemoteChange(Object.keys(r.docs)); } catch (e) {} }); }).catch(function (e) { console.warn('catch up', e); if (e && e.code === 'permission-denied') return lostAccess(); if (ME) { clearTimeout(RETRY); RETRY = setTimeout(function () { if (ME && SEEN > V) catchUp(); }, WAIT); WAIT = Math.min(WAIT * 2, 60000); } });
     return QUEUE;
   }
   function runOnce(fn, args) {
@@ -5441,7 +5442,7 @@ function kfbStartFresh(token, confirmText) {
         rebuild();                                   // undo the local changes
         if (e && e.conflict) window.__kfbConflicts = (window.__kfbConflicts || 0) + 1;
         if (e && e.conflict && tries++ < 6) return STORE.fetchSince(V).then(function (u) { if (u.full) { CUR = {}; CURP = {}; } setDocs(u.docs); V = u.v; rebuild(); bumpPulse(); return attempt(); });
-        BUSY = false; throw e && e.conflict ? new Error('Someone saved at the same moment. Please try again.') : (e || new Error('Could not save.'));
+        BUSY = false; if (PENDING) { PENDING = false; catchUp(); } throw e && e.conflict ? new Error('Someone saved at the same moment. Please try again.') : (e || new Error('Could not save.'));
       });
     }
     return attempt();
@@ -17792,17 +17793,7 @@ function v90fSide() {
     if (had && v92RpOnly()) { var old = {}; had.forEach(function (t) { old[t.id] = t.state; }); var nw = v92Open(L).filter(function (t) { return !(t.id in old); })[0];
       if (nw) notify('n', nw.pr + ': ' + nw.doc + ' from ' + v92Who(nw), 'for release to ' + nw.to + (nw.note ? ' · ' + nw.note : ''), { label: 'Open', fn: function () { v92Route(nw.id); } }); }
   }).catch(function () {});
-  var d = S.det && S.det.assess;
-  if (S.view === 'assess' && d && d.pr && $('assessView').classList.contains('krecord')) {
-    var no = d.pr.PR_No, sig = v90fTrSig(d), ev = (d.events || []).length;
-    call('getPR', S.token, no).then(function (r) { if (!r || !r.pr || !S.det.assess || S.det.assess.pr.PR_No !== no) return;
-      if (v90fTrSig(r) === sig && (r.events || []).length === ev) return;
-      S.det.assess = r; var me = S.user.name, last = (r.events || []).filter(function (e) { return e.by !== me; }).slice(-1)[0];
-      if (!document.querySelector('.kov')) { try { kRecDraw('assess'); } catch (e) {} }
-      else if (document.querySelector('.v90frt')) { try { v90fPaintRoute(); } catch (e) {} }
-      if (last && (r.events || []).length > ev) notify('n', no + ': ' + last.event, (last.by ? last.by + ' · ' : '') + String(last.detail || '').slice(0, 90));
-    }).catch(function () {});
-  }
+  live172Page();   // v172
 }
 /* ---- 2. no auto-open during routing ---- */
 function v90fRouting(d, view) {
@@ -19542,7 +19533,7 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
   }
   /* the grouped details of one PR; the full record is fetched once and again when it changes */
   LK.pr = function (no, again) {
-    var row = regRow(no), c = LK.full[no], key = row ? row.Status + '|' + row.Updated_At + '|' + row.Step_Since + '|' + row.Next_Step : '';
+    var row = regRow(no), c = LK.full[no], key = row ? row.Status + '|' + row.Updated_At + '|' + row.Step_Since + '|' + row.Next_Step + '|' + S.pulseV : '';
     if (!c || c.k !== key) { c = LK.full[no] = { k: key, d: c && c.d }; call('getPR', S.token, no).then(function (d) { c.d = d; if (again) again(); }).catch(function () {}); }
     var d = c.d, r = row || (d && d.pr); if (!r) return [['Loading', [['PR no.', no]]]];
     var w = winner(d), st = (badge(r.Status, r).match(/>([^<]*)</) || [0, ''])[1];
@@ -20173,7 +20164,7 @@ body:has(.kov) #k59cards{display:none}
   det.addEventListener('scroll', function () { if (det.scrollTop) at.top = det.scrollTop; }, { passive: true });
   var selected = function () { var tr = document.querySelector('#regBody tr.lkon'); return tr && tr.dataset.no; };
   function extra(no, r) {
-    var key = [r.Status, r.Updated_At, r.Step_Since, r.Next_Step, r.Custody].join('|'), c = cache[no];
+    var key = [r.Status, r.Updated_At, r.Step_Since, r.Next_Step, r.Custody, S.pulseV].join('|'), c = cache[no];
     if (!c || c.key !== key) {
       c = cache[no] = { key: key, ms: c && c.ms, d: c && c.d, err: false };
       call('kfbSteps', S.token, no).then(function (x) { c.ms = x; draw(); }).catch(function () { c.err = true; draw(); });
@@ -23247,5 +23238,100 @@ body.incfull #appView .nw-footer{display:none}
   window.kfbRemoteChange = function () { if (remote) remote.apply(this, arguments); if (S.view === 'inc' && veil.hidden && S.token) load(); };
 })();
 </script><!--/incidents-->
+<script>
+/* ============ v172: every open screen shows what other people saved, without a refresh ============
+   The database already tells each open KAIROS when someone saves, and only the changed records are fetched (into memory). This part
+   redraws whatever is on screen from that memory, so it adds no database reads. It never redraws over something being typed:
+   it waits until that is saved, cancelled or closed. */
+(function () {
+  var want = null, stale = { lists: false, sup: false, screen: false, veil: false }, timer = 0, later = 0, heavyAt = 0, hold = 0;
+  var changedEl = function (e) { return e.type === 'checkbox' || e.type === 'radio' ? e.checked !== e.defaultChecked : e.type === 'file' ? e.files.length > 0 : e.tagName === 'SELECT' ? false : e.value !== e.defaultValue; };
+  var typed = function (root) { return !!root && [].some.call(root.querySelectorAll('input,textarea'), changedEl); };
+  var seen = function (e) { return !!e && e.getClientRects().length > 0; };
+  /* any window over the page (the Performance window is a page of its own kind, it refreshes itself) */
+  var windows = function () { return [].filter.call(document.querySelectorAll('.kov,.kd-ov,.mdov,.hx-ov,.pop157,.v90pv,#overlay:not(.hidden),[id$="Veil"]:not([hidden]),#mrpveil'), seen); };
+  /* redraw and leave every list where the person had scrolled it */
+  function keep(root, fn) {
+    var L = [].filter.call(root.querySelectorAll('*'), function (e) { return e.scrollTop || e.scrollLeft; }).map(function (e) {
+      var p = [], x = e; while (x && x !== root) { p.unshift([].indexOf.call(x.parentNode.children, x)); x = x.parentNode; } return { e: e, p: p, t: e.scrollTop, l: e.scrollLeft }; });
+    var back = function () { L.forEach(function (s) { var e = s.e; if (!e.isConnected) { e = root; s.p.every(function (i) { return (e = e && e.children[i]); }); } if (e && (e.scrollTop !== s.t || e.scrollLeft !== s.l)) { e.scrollTop = s.t; e.scrollLeft = s.l; } }); };
+    var r = fn(); back(); return Promise.resolve(r).then(function () { back(); requestAnimationFrame(back); });
+  }
+  jrScroll = (function (orig) { return function () { if (Date.now() < hold) return; return orig.apply(this, arguments); }; })(jrScroll);
+
+  /* ---- the PR page, of the processor and of post-procurement, and the window open over it ---- */
+  function onPage() { return S.view === 'assess' && $('assessView').classList.contains('krecord') ? 'assess' : S.view === 'aft' ? 'post' : ''; }
+  live172Page = function () {
+    var v = onPage(), d = v && S.det && S.det[v]; if (!d || !d.pr) return; var no = d.pr.PR_No, was = JSON.stringify(d);
+    call('getPR', S.token, no).then(function (r) { var c = S.det[v]; if (!r || !r.pr || !c || !c.pr || c.pr.PR_No !== no) return;
+      if (JSON.stringify(r) === was) return;
+      var n = (c.events || []).length, me = S.user.name, last = (r.events || []).slice(n).filter(function (e) { return e.by !== me; }).pop();
+      S.det[v] = r; want = { v: v, no: no }; settle();
+      if (last) notify('n', no + ': ' + last.event, (last.by ? last.by + ' · ' : '') + String(last.detail || '').slice(0, 90));
+    }).catch(function () {});
+  };
+  function page() {
+    if (!want) return; var v = want.v, d = S.det[v], el = $(v === 'post' ? 'kRecP' : 'kRecA');
+    if (onPage() !== v || !d || !d.pr || d.pr.PR_No !== want.no) { want = null; return; }
+    if (windows().length || S.msDirty || (S.rt && S.rt.dirty && v === 'assess') || document.querySelector('.kpop,.jrpop') || typed(el)) return;
+    want = null; hold = Date.now() + 250; keep($(v === 'post' ? 'aftView' : 'assessView'), v === 'post' ? renderPost : renderAssessDetail);
+  }
+  /* a milestone window: opened again on the same tab when its step or its routing moved and nothing was typed in it */
+  var facts = function (d, id) { var x = (d.ms || []).filter(function (y) { return y.id === id; })[0]; return JSON.stringify([x, (d.tr || []).filter(function (t) { return t.step === id; }), (d.g167 || {})[id], id === 'spaf' ? d.spaf : 0]); };
+  k63Form = (function (orig) { return function (d, c) { var F = orig.apply(this, arguments), w = F && F.w; if (!w || !c.reopen || !d.pr || !c.id) return F;
+    var base = JSON.stringify(c.V), touch = function () { w._touch172 = 1; };
+    setTimeout(function () { if (!w._touch172) base = JSON.stringify(c.V); }, 0); w.addEventListener('input', touch, true); w.addEventListener('change', touch, true);
+    w._live172 = { v: c.view || 'assess', no: d.pr.PR_No, now: facts(d, c.id), id: c.id, clean: function () { return !w._touch172 && JSON.stringify(c.V) === base; },
+      again: function (r) { var t = w.querySelector('.k63tabs .on'); c.reopen(r, t ? +t.dataset.k63t : 0); } };
+    return F; }; })(k63Form);
+  v90eRoute = (function (orig) { return function (d, view, key, ti) { var b = document.querySelector('.kov'), r = orig.apply(this, arguments), w = document.querySelector('.kov');
+    if (w && w !== b && w.querySelector('.v92w')) w._live172 = { v: view, no: d.pr.PR_No, id: key.slice(2), now: facts(d, key.slice(2)), clean: function () { return !typed(w); }, again: function (x) { v90eRoute(x, view, key, ti); } };
+    return r; }; })(v90eRoute);
+  v90fPaintRoute = (function (orig) { return function () { var n = $('v90fNote'); if (n && n.value && Date.now() < hold) return; return orig.apply(this, arguments); }; })(v90fPaintRoute);
+  function win() {
+    var W = windows(), w = W[W.length - 1]; if (!w || !w.classList.contains('kov') || w.querySelector('.v90pm,.k63pk.open,[disabled] .ksp,.ksp')) return;
+    if (w.querySelector('.v90frt')) { hold = Date.now() + 50; try { v90fPaintRoute(); } catch (e) {} }
+    var L = w._live172, d = L && S.det[L.v]; if (!L || !d || !d.pr || d.pr.PR_No !== L.no || facts(d, L.id) === L.now || !L.clean() || w.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.type !== 'button' && typed(w)) return;
+    w._live172 = null; try { L.again(d); } catch (e) { console.warn('v172 window', e); }
+  }
+
+  /* ---- the other screens, each from its own loader ---- */
+  var quiet = { dash: 1, home: 1, num: 1, assess: 1, slips: 1, cal: 1, inc: 1 };   // these follow the register or have their own live hook
+  function perf() { var w = document.querySelector('.kov .kpx'); if (!w || windows().length > 1 || (w.contains(document.activeElement) && document.activeElement.tagName === 'SELECT')) return false;
+    var k = pxDraw; pxDraw = function () {}; try { pxLoad(); } finally { pxDraw = k; } return true; }
+  function screen() {
+    if (!stale.screen || !S.token) return; var isPerf = !!document.querySelector('.kov .kpx'); var due = heavyAt + 5000 - Date.now();
+    if (due > 0) { clearTimeout(later); later = setTimeout(settle, due + 50); return; }   // reports are heavy to count: at most every 5 seconds
+    if (isPerf) { if (perf()) { stale.screen = false; heavyAt = Date.now(); } return; }
+    if (windows().length || S.msDirty) return; var v = S.view, root = $(v + 'View'); if (!root || quiet[v]) { stale.screen = false; return; }
+    if (v !== 'sup' && typed(v === 'rep' ? $('repBody') : v === 'md' ? root.querySelector('.d9ltr') : v === 'aft' ? $('aftBody') : null)) return;
+    if (v === 'sup' && SUP.edit) return; if (v === 'md' && document.activeElement && root.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+    stale.screen = false; heavyAt = Date.now(); var same = function (f) { return function (x) { if (S.view !== v || windows().length || S.msDirty) { stale.screen = true; return; } return keep(root, function () { f(x); }); }; }, no = function () {};
+    if (v === 'sup' && SUP.list) call('supplierDirectory', S.token, false).then(same(gotSup)).catch(no);
+    else if (v === 'md') { if (MD.tab === 'ltr') keep(root, function () { setView('md'); }); else if (MD.d) call('getMaster', S.token).then(same(function (x) { var q = document.activeElement && document.activeElement.id === 'mdQ', a = q && $('mdQ').selectionStart; mdGot(x); if (q && $('mdQ')) { $('mdQ').focus(); $('mdQ').setSelectionRange(a, a); } })).catch(no); }
+    else if (v === 'rep') { var k = S.rp.kind, per = S.rp.per[k]; if (k === 'my') keep(root, loadRep); else if (S.rp.data) call('getReport', S.token, k, per).then(same(function (x) { if (S.rp.kind === k && S.rp.per[k] === per) { S.rp.data = x; drawRep(); } })).catch(no); }
+    else if (v === 'aft' && S.aft.tab !== 'todo' && S.aft.data) call('getAfterAward', S.token).then(same(function (x) { S.aft.data = x; S.aft.edit = {}; drawAft(); })).catch(no);
+    else if (v === 'tx' && S.tx.data) call('getTransactions', S.token).then(same(function (x) { S.tx.data = x; drawTx(); })).catch(no);
+    else if (v === 'set' && S.setData && !S.set.ed && !S.set.list) call('getSettings', S.token).then(same(gotSettings)).catch(no);
+  }
+  /* the pick lists (offices, end-users, staff, suppliers...) after someone edits Master data or the directory */
+  function lists() {
+    if (stale.sup && S.sup) { stale.sup = false; call('listSuppliers', S.token).then(function (L) { S.sup = L || S.sup; }).catch(function () {}); }
+    if (!stale.lists || windows().length || S.msDirty || !S.form || S.form.mode !== 'new' || $('fAbc').value || $('fPurpose').value) return;
+    stale.lists = false; call('bootstrap', S.token).then(function (b) { if (!b || !b.lists || JSON.stringify(b.lists) === JSON.stringify(S.lists)) return; S.lists = b.lists; if (!windows().length && !$('fAbc').value && !$('fPurpose').value) { fillLists(); resetForm(); } }).catch(function () {});
+  }
+  function settle() { if (!S.token || document.visibilityState !== 'visible') return; try { win(); page(); screen(); lists(); if (stale.veil && !windows().length) { stale.veil = false; if (remote) remote(); } } catch (e) { console.warn('v172', e); } }
+
+  /* ---- when: at once when the database says so, and again after a window closes ---- */
+  var remote = window.kfbRemoteChange;
+  window.kfbRemoteChange = function (keys) { (keys || []).forEach(function (k) { if (/^g:/.test(k) && !/^g:_/.test(k)) { stale.lists = true; if (/suppl|dir/i.test(k)) stale.sup = true; } });
+    if (!S.token) return; stale.screen = true; if (document.querySelector('[id$="Veil"]:not([hidden])')) stale.veil = true;
+    if (remote) remote.apply(this, arguments); clearTimeout(timer); timer = setTimeout(function () { pulseTick(); setTimeout(bellPoll, 300); }, 250); };
+  pulseTick = (function (orig) { return function () { var r = orig.apply(this, arguments); settle(); return r; }; })(pulseTick);
+  kClose = (function (orig) { return function () { var r = orig.apply(this, arguments); setTimeout(settle, 350); return r; }; })(kClose);
+  document.addEventListener('click', function (e) { if ((want || stale.veil || stale.screen) && e.target.closest && e.target.closest('button,a,[data-kx]')) setTimeout(settle, 600); }, true);   // a dialog was closed or an edit cancelled
+  liveRefresh = (function (orig) { return function () { return keep(document.querySelector('#appView main') || document.body, orig); }; })(liveRefresh);
+})();
+</script><!--/v172live-->
 </body>
 </html>
