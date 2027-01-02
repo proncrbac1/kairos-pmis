@@ -3889,6 +3889,7 @@ function trackData2_(code) {
   d.where = qrWhere_(d, r);
   var rec = String(r.Created_At || r.Date_Received || '').slice(0, 10), end = d.stage === 5 ? String(r.Completed_At || r.Updated_At || '').slice(0, 10) : today_();
   d.days = rec ? (pfWd_(rec, end) || 0) : null;
+  d.rec = rec; d.hol = Object.keys(pfHol_()).filter(function (k) { return k > rec; });
   d.mode = MODE_NAME[r.Mode] || String(r.Mode || '');
   var pct = [10, 22, 35, 65, 82, 100][d.stage] || 0;
   if (d.stage === 2 && d.steps && d.steps.length) { var pre = d.steps.length, dn = d.steps.filter(function (x) { return x.done; }).length; pct = 35 + Math.round(25 * dn / Math.max(1, pre)); }
@@ -3935,7 +3936,7 @@ function trackPage_(code) {
   else {
     var col = d.tone === 'red' ? '#C62828' : d.tone === 'grey' ? '#6B7A8C' : d.stage === 5 ? '#1E7A48' : '#1F4FD8', c = 2 * Math.PI * 48, off = c * (1 - d.pct / 100);
     var ring = d.stage >= 0 ? '<div class="ring"><svg width="116" height="116" viewBox="0 0 116 116"><circle cx="58" cy="58" r="48" fill="none" stroke="#E9EFF8" stroke-width="12"/><circle cx="58" cy="58" r="48" fill="none" stroke="' + col + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + off.toFixed(1) + '"/></svg><b>' + d.pct + '%<small>' + T('step') + ' ' + (d.stage + 1) + ' ' + T('of') + ' 6</small></b></div>' : '<div style="height:10px"></div>';
-    var days = d.days != null && d.stage >= 0 ? ' · ' + d.days + ' ' + T(d.days === 1 ? 'day since received' : 'days since received') : '';
+    var days = d.days != null && d.stage >= 0 ? ' · <span id="qrdy"' + (d.stage < 5 ? ' data-rec="' + E(d.rec) + '" data-hol="' + E((d.hol || []).join(' ')) + '"' : '') + '>' + d.days + '</span> <span id="qrdw">' + T(d.days === 1 ? 'day since received' : 'days since received') + '</span>' : '';
     var top = '<div class="frz">' + head + '<div class="cbig"><div class="prn">PR ' + E(d.prNo) + (d.round > 1 ? ' <span style="font-size:10px;color:#6B7A8C;font-weight:normal">round ' + d.round + '</span>' : '') + '</div>' + ring +
       '<div class="st" style="color:' + col + '">' + T(d.title) + '</div>' + (d.sub ? '<div class="w">' + T(d.sub) + '</div>' : '') +
       (d.where ? '<div class="pin">📍 ' + T('Papers are with') + ': <b>' + T(d.where) + '</b>' + days + '</div>' : '') + '</div></div>';
@@ -3956,7 +3957,9 @@ function trackPage_(code) {
       '<div class="foot">' + T('Updated') + ' ' + E(euShort_(d.updated)) + ' ' + E(String(d.updated).slice(11, 16)) + '<br>' + T('This page shows this PR only. Anyone with the slip can open it, so keep the slip with your office.') + '<br>KAIROS · Procurement Unit, PRO NCR</div>' +
       '<div class="pon">Status as of ' + E(Utilities.formatDate(new Date(), TZ, 'd MMMM yyyy, h:mm a')) + ' · KAIROS, Procurement Unit, PRO NCR</div>';
   }
-  var js = '<script>function kPdf(){var d=document.querySelectorAll("details");for(var i=0;i<d.length;i++)d[i].open=true;setTimeout(function(){window.print();},80);}' +
+  var js = '<script>(function(){var e=document.getElementById("qrdy");if(!e||!e.getAttribute("data-rec"))return;var D=864e5,h=" "+e.getAttribute("data-hol")+" ",a=Date.parse(e.getAttribute("data-rec")+"T00:00:00Z")/D,b=Math.floor((Date.now()+288e5)/D),n=0;if(isNaN(a))return;' +
+    'for(var i=a+1;i<=b&&i-a<800;i++){var x=new Date(i*D),w=x.getUTCDay();if(w>0&&w<6&&h.indexOf(" "+x.toISOString().slice(0,10)+" ")<0)n++;}e.textContent=n;var t=document.getElementById("qrdw");(t.querySelector(".en")||t).textContent=n===1?"day since received":"days since received";})();' +
+    'function kPdf(){var d=document.querySelectorAll("details");for(var i=0;i<d.length;i++)d[i].open=true;setTimeout(function(){window.print();},80);}' +
     '(function(){var b=document.getElementById("lg");if(!b)return;function set(f){document.body.classList.toggle("fl",f);document.getElementById("lgE").outerHTML=f?\'<span id="lgE">EN</span>\':\'<b id="lgE">EN</b>\';document.getElementById("lgF").outerHTML=f?\'<b id="lgF">FIL</b>\':\'<span id="lgF">FIL</span>\';try{localStorage.setItem("kLang",f?"fil":"en");}catch(e){}}' +
     'var f=false;try{f=localStorage.getItem("kLang")==="fil";}catch(e){}if(f)set(true);b.onclick=function(){set(!document.body.classList.contains("fl"));};})();<\/script>';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><base target="_top"><title>PR ' + E(d.prNo || '') + ' status</title><style>' + css + '</style></head><body><div class="wrap">' + body + '</div>' + js + '</body></html>';
@@ -4998,7 +5001,7 @@ function kfbStartFresh(token, confirmText) {
     STORE.getSys('mail').then(function (m) { if (m && m.quota != null) MAILQUOTA = Number(m.quota); }).catch(function () {});
     return STORE.loadAll().then(function (r) { CUR = {}; CURP = {}; setDocs(r.docs); V = r.v; rebuild(); bumpPulse(); watch();
       if (!ME || rolesOf(ME.name).indexOf('Admin') < 0) return;
-      return Promise.resolve().then(function () { return exec('kfbPrepare_', []); }).catch(function (e) { console.warn('prepare', e); }).then(function () { if (PROPS.kfb_pub_done !== '1') return rebuildPubs().catch(function (e) { console.warn('pubs', e); }); }); });
+      return Promise.resolve().then(function () { return exec('kfbPrepare_', []); }).catch(function (e) { console.warn('prepare', e); }).then(function () { if (PROPS.kfb_pub_done !== '2') return rebuildPubs().catch(function (e) { console.warn('pubs', e); }); }); });
   }
   var WATCHING = false;
   function watch() { if (WATCHING) return; WATCHING = true; STORE.watch(function (v) { if (v > V) { if (BUSY) PENDING = true; else catchUp(); } }, lostAccess); }
@@ -5045,7 +5048,7 @@ function kfbStartFresh(token, confirmText) {
     try { if (SRV.rcReset_) SRV.rcReset_(); out[t] = SRV.kfbTrackHtml_(t); } catch (e) { console.warn('pub', e); } }); return out; }
   function rebuildPubs() {
     var keys = Object.keys(CURP).filter(function (k) { return k.indexOf('p:') === 0; });
-    var all = pubsFor(keys); PROPS.kfb_pub_done = '1';
+    var all = pubsFor(keys); PROPS.kfb_pub_done = '2';
     var ch = { 'g:_props': docJson('g:_props') };
     return STORE.commit(V, ch, [], all).then(function (nv) { setDocs(ch); V = nv; return Object.keys(all).length; }, function (e) { rebuild(); throw e; });
   }
