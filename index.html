@@ -1152,7 +1152,7 @@ function full_(r) {
     canvass: canvassInfo_(r),
     spaf: spafOf_(r.PR_No),
     turnover: jturnOf_(r.PR_No),
-    coaSig: sigOf_('COA transmittal')[0] || null
+    coaSig: (function (a) { return a && a.name ? a : officials_().pu || a || null; })(sigOf_('COA transmittal')[0]), coaTo: officials_().coa || null
   };
 }
 
@@ -1166,7 +1166,9 @@ function memoNames_(r) {
   var rows = msRows_(r.PR_No), sid = '';
   ['award', 'contract', 'noa', 'abstract'].forEach(function (k) { if (!sid && rows[k]) sid = jsonOf_(rows[k].Data).supplier || ''; });
   var sup = sid ? (suppliers_().filter(function (x) { return x.id === sid; })[0] || null) : null;
-  return { from: pick(/^from|sign/i), ic: pick(/inspection/i), head: head, euc: c, endorser: sn[0] || null,
+  var off = officials_(), fr = pick(/^from|sign/i);
+  if ((!fr || !fr.name) && off.pu) fr = off.pu;
+  return { off: off, from: fr, ic: pick(/inspection/i), head: head, euc: c, endorser: sn[0] || off.pu || null,
            sup: sup ? { id: sup.id, name: sup.name, rep: sup.rep || '', contact: [sup.mob || sup.tel, sup.email].filter(String).join(' / '), addr: sup.addr || '', tel: [sup.tel, sup.mob].filter(String).join('/ '), email: sup.email || '', des: sup.des || '', sal: sup.sal || '', vat: sup.vat || '', pg: sup.pg || '' } : null,
            pos: sigOf_('NOA and PO / JO'), rfq: sigOf_('RFQ contacts') };
 }
@@ -2751,7 +2753,7 @@ function saveAppList(token, category, items) {
 
 function saveSignatories(token, report, rows) {
   var u = authAdmin_(token);
-  if (['Executed Contracts', 'PMR', 'PPAs (COA)', 'Endorsement memos', 'End-user heads', 'SNOD / SNOSS', 'RTS letters', 'COA transmittal', 'RFQ contacts'].indexOf(report) < 0) throw new Error('Unknown report.');
+  if (['Officials (all letters)', 'Executed Contracts', 'PMR', 'PPAs (COA)', 'Endorsement memos', 'End-user heads', 'SNOD / SNOSS', 'RTS letters', 'COA transmittal', 'RFQ contacts'].indexOf(report) < 0) throw new Error('Unknown report.');
   rows = (rows || []).map(function (x) { return { label: String(x.label || '').trim(), name: String(x.name || '').trim(), title: String(x.title || '').trim(), active: x.active !== false }; })
     .filter(function (x) { return x.label || x.name || x.title; });
   rows.forEach(function (x) { if (!x.label) throw new Error('Every signatory needs a label, e.g. "Prepared by".'); });
@@ -2992,9 +2994,28 @@ function reportBase_() {
   });
   return out;
 }
+var OFFICIALS_ = [['hope', 'Head of the Procuring Entity', 'Vice President, PRO NCR'], ['bac', 'BAC Chairperson', 'Chairperson, Bids and Awards Committee'],
+  ['sbac', 'Head, SBAC', 'Head, SBAC'], ['pu', 'Head, Procurement Unit', 'Head, Procurement Unit'], ['msd', 'Head, Management Services Division', 'Head, Management Services Division'],
+  ['legal', 'Head, Legal Office', 'Head, Legal Office'], ['coa', 'Audit Team Leader, COA', 'Audit Team Leader, COA']];
+function officials_() {
+  var L = tab_(TAB.sig) ? rows_(TAB.sig) : [], out = {};
+  OFFICIALS_.forEach(function (o) { var x = L.filter(function (r) { return r.Report === 'Officials (all letters)' && r.Label === o[1] && isYes_(r.Active); })[0];
+    if (x && String(x.Name || '').trim()) out[o[0]] = { name: String(x.Name).trim(), title: String(x.Title || '').trim() || o[2] }; });
+  return out;
+}
+/* which official a signature line asks for, from its position first, then its label */
+function officialFor_(s) {
+  s = String(s || '');
+  return /audit team/i.test(s) ? 'coa' : /head of the procuring|\bvice president\b/i.test(s) ? 'hope' : /bac chair|chair\w*,? .*(bids|bac\b)/i.test(s) ? 'bac' : /\bsbac\b|secretariat/i.test(s) ? 'sbac' :
+    /head,? .*(msd\b|management services)/i.test(s) ? 'msd' : /head,? .*procurement unit|procurement head/i.test(s) ? 'pu' : '';
+}
 function sigOf_(report) {
   return (tab_(TAB.sig) ? rows_(TAB.sig) : []).filter(function (x) { return x.Report === report && isYes_(x.Active); })
-    .sort(function (a, b) { return Number(a.Seq) - Number(b.Seq); }).map(function (x) { return { label: x.Label, name: x.Name, title: x.Title }; });
+    .sort(function (a, b) { return Number(a.Seq) - Number(b.Seq); }).map(function (x) { var g = { label: x.Label, name: x.Name, title: x.Title };
+      if (report !== 'Officials (all letters)' && (!String(g.name || '').trim() || /^\[.*\]$/.test(String(g.name).trim()))) {   // blank line on this document: use the official
+        var k = officialFor_(g.title) || officialFor_(g.label), o = k && officials_()[k];
+        g.name = o ? o.name : ''; if (o && !g.title) g.title = o.title; }
+      return g; });
 }
 function lastDay_(y, m) { return Utilities.formatDate(new Date(Number(y), Number(m), 0, 12), TZ, 'yyyy-MM-dd'); }
 
@@ -3397,6 +3418,8 @@ var CANVASS_IDS_ = ['quotes', 'abstract', 'eligibility'];
 function rtsSig_(r) {
   var L = sigOf_('RTS letters'), sb = r.Route === 'SBAC';
   var x = L.filter(function (s) { return sb ? /sbac/i.test(s.label) : !/sbac/i.test(s.label); })[0];
+  var o = officials_()[sb ? 'sbac' : 'pu'];
+  if (o && (!x || !x.name)) return { label: (x || {}).label || (sb ? 'SBAC head' : 'Procurement head'), name: o.name, title: (x || {}).title || o.title };
   return x || { label: sb ? 'SBAC head' : 'Procurement head', name: '', title: sb ? 'Head, SBAC' : 'Head, Procurement Unit' };
 }
 function canvassInfo_(r) {
@@ -4176,7 +4199,7 @@ function trackPage_(code) {
    shows in every dropdown on the next screen load. Nothing is deleted, only switched off. Every change goes to Settings_Log.
    "Get new from the live tracker" only ADDS rows KAIROS doesn't have yet; it never overwrites or clears. */
 var RFQC165 = ['Buyer / Canvasser 1', 'Buyer / Canvasser 2', 'Head, Procurement Unit', 'Head, SBAC'];
-var MD_SIG_REPORTS = ['RFQ contacts', 'NOA and PO / JO', 'COA transmittal', 'SNOD / SNOSS', 'Endorsement memos', 'End-user heads', 'RTS letters', 'Executed Contracts', 'PMR', 'PPAs (COA)'];
+var MD_SIG_REPORTS = ['Officials (all letters)', 'RFQ contacts', 'NOA and PO / JO', 'COA transmittal', 'SNOD / SNOSS', 'Endorsement memos', 'End-user heads', 'RTS letters', 'Executed Contracts', 'PMR', 'PPAs (COA)'];
 var MD_ROLES = ['RP', 'Processor', 'Supervisor', 'Post-procurement', 'Reports', 'Admin'];
 function mdT_(v, n) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n || 160); }
 function mdK_(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
@@ -4196,7 +4219,7 @@ function getMaster(token) {
       return o; }),
     check: rows_(TAB.check).filter(function (c) { return c.Document; }).map(function (c) { return { mode: String(c.Mode), sub: String(c.SubMode || ''), seq: Number(c.Seq) || 0, doc: String(c.Document), detail: String(c.Detail || ''), pres: String(c.Presentation || ''), type: String(c.Type || 'Required'), active: isYes_(c.Active) }; }),
     find: rows_(TAB.find).filter(function (f) { return f.Document && f.Issue; }).map(function (f) { return { doc: String(f.Document), issue: String(f.Issue), active: isYes_(f.Active), used: used.find[mdK_(f.Document) + '|' + mdK_(f.Issue)] || 0 }; }),
-    sig: (has(TAB.sig) ? rows_(TAB.sig) : []).map(function (r) { return { report: String(r.Report), seq: Number(r.Seq) || 0, label: String(r.Label || ''), name: String(r.Name || ''), title: String(r.Title || ''), active: isYes_(r.Active) }; }).concat(RFQC165.map(function (l, i) { return { report: 'RFQ contacts', seq: i + 1, label: l, name: '', title: '', active: true }; }).filter(function (x) { return !has(TAB.sig) || !rows_(TAB.sig).some(function (r) { return r.Report === x.report && mdK_(r.Label) === mdK_(x.label); }); })),
+    sig: (has(TAB.sig) ? rows_(TAB.sig) : []).map(function (r) { return { report: String(r.Report), seq: Number(r.Seq) || 0, label: String(r.Label || ''), name: String(r.Name || ''), title: String(r.Title || ''), active: isYes_(r.Active) }; }).concat(OFFICIALS_.map(function (o, i) { return { report: 'Officials (all letters)', seq: i + 1, label: o[1], name: '', title: o[2], active: true }; }).filter(function (x) { return !has(TAB.sig) || !rows_(TAB.sig).some(function (r) { return r.Report === x.report && mdK_(r.Label) === mdK_(x.label); }); })).concat(RFQC165.map(function (l, i) { return { report: 'RFQ contacts', seq: i + 1, label: l, name: '', title: '', active: true }; }).filter(function (x) { return !has(TAB.sig) || !rows_(TAB.sig).some(function (r) { return r.Report === x.report && mdK_(r.Label) === mdK_(x.label); }); })),
     app: (has(TAB.app) ? rows_(TAB.app) : []).filter(function (r) { return ['Fund', 'Term', 'Holiday'].indexOf(r.Category) >= 0; }).map(function (r) { return { cat: String(r.Category), name: String(r.Name), detail: String(r.Detail || ''), seq: Number(r.Seq) || 0, active: isYes_(r.Active) }; }),
     sigReports: MD_SIG_REPORTS, roles: MD_ROLES, lists: lists0_(), today: today_(),
     lastSync: PropertiesService.getScriptProperties().getProperty('LAST_SYNC') || '',
@@ -14343,9 +14366,9 @@ function v5Facts(d, V) {
     rfq: ((d.docs || {}).RFQ || {}).Doc_No || '', mode: V5MODE[p.Mode] || p.Mode, title: f.title || p.Particulars || '',
     delivery: V.term ? v5term(V.term) : kind === 'PO' ? (f.delivery && /day/i.test(f.delivery) ? f.delivery : 'thirty (30) working days') : 'as scheduled',
     noaDate: V.prepared || '', poDate: V.poPrepared || V.prepared || '',
-    sbac: sb ? { name: sb.name || 'ATTY. ALELI D. DIGNO-LOYGOS', title: sb.title || 'Head, Secretariat for the Bids & Awards Committee, PRO NCR' } : { name: 'ATTY. ALELI D. DIGNO-LOYGOS', title: 'Head, Secretariat for the Bids & Awards Committee, PRO NCR' },
-    vp: ap ? { name: ap.name || 'BERNADETTE C. LICO, M.D.', title: ap.title || 'Vice President, PRO NCR' } : { name: 'BERNADETTE C. LICO, M.D.', title: 'Vice President, PRO NCR' },
-    noaSig: na ? { name: na.name, title: na.title } : { name: 'BERNADETTE C. LICO, MD', title: 'Vice President' } };
+    sbac: !(sb && sb.name) && off170(d, 'sbac') ? off170(d, 'sbac') : sb ? { name: sb.name || 'ATTY. ALELI D. DIGNO-LOYGOS', title: sb.title || 'Head, Secretariat for the Bids & Awards Committee, PRO NCR' } : { name: 'ATTY. ALELI D. DIGNO-LOYGOS', title: 'Head, Secretariat for the Bids & Awards Committee, PRO NCR' },
+    vp: !(ap && ap.name) && off170(d, 'hope') ? off170(d, 'hope') : ap ? { name: ap.name || 'BERNADETTE C. LICO, M.D.', title: ap.title || 'Vice President, PRO NCR' } : { name: 'BERNADETTE C. LICO, M.D.', title: 'Vice President, PRO NCR' },
+    noaSig: na && na.name ? { name: na.name, title: na.title } : off170(d, 'hope') ? { name: off170(d, 'hope').name, title: 'Vice President' } : { name: 'BERNADETTE C. LICO, MD', title: 'Vice President' } };
 }
 function v5Noa(F) {
   var t = esc(F.title), sp = F.sup || {};
@@ -18182,7 +18205,10 @@ v8Paper = (function (orig) { return function () { return String(orig.apply(this,
    SNOD/SNOSS endorsements, SPAF / food tasting endorsement, AOC certification wordings (v114). ============ */
 function k60Lh() { return '<table class="lh"><tr><td style="width:46%"><img src="' + RFQ_LOGO.ph + '" alt="PhilHealth" style="height:42px;vertical-align:middle;margin-right:8px"><img src="' + RFQ_LOGO.bp + '" alt="Bagong Pilipinas" style="height:40px;vertical-align:middle"></td><td class="ad">Republic of the Philippines<br><b>PHILIPPINE HEALTH INSURANCE CORPORATION</b><br><b>PhilHealth Regional Office NCR</b><br>Panorama Technocenter Bldg., 1029 EDSA Proj. 7, Quezon City 1105 Metro Manila<br>(02) 8709-7070 · www.philhealth.gov.ph · PhilHealthPRONCR</td></tr></table><div style="border-top:1px solid #000;margin-top:4pt"></div>'; }
 function k60Ft() { return '<div class="k60ft"><span class="k60tv">TÜV<br>ISO 9001</span><span>PhilHealth Regional Office NCR · Procurement Unit</span></div>'; }
-function k60Who(o, dflt) { return o && o.name ? '<b>' + esc(String(o.name).toUpperCase()) + '</b><br>' + esc(o.title || dflt || '').replace(/&lt;br&gt;/g, '<br>') : '<b>[NAME]</b><br>' + esc(dflt || '').replace(/&lt;br&gt;/g, '<br>'); }
+function off170(d, k) { return ((d.memo || {}).off || {})[k] || null; }
+function nm170(d, k) { var o = off170(d, k); return o ? esc(String(o.name).toUpperCase()) : '________________________'; }
+function who170(d, k) { var o = off170(d, k); return o ? { name: o.name } : null; }   /* name only: the letter keeps its own position wording */
+function k60Who(o, dflt) { return o && o.name ? '<b>' + esc(String(o.name).toUpperCase()) + '</b><br>' + esc(o.title || dflt || '').replace(/&lt;br&gt;/g, '<br>') : '<b>________________________</b><br>' + esc(dflt || '').replace(/&lt;br&gt;/g, '<br>'); }
 /* o: { date, dateRow, to:{name,title}, toD, thru:{...}, thruD, from:{...}, fromD, subj, open, rows:[[k,v]], body (html), att:[...], ack (html) } */
 function k60Memo(o) {
   var hd = [['FOR', k60Who(o.to, o.toD)]];
@@ -18377,7 +18403,7 @@ function k62RpvPaper(d, V, no) { var p = d.pr, it = k62Items(V, d), s = k62Sup(V
     '<p>' + (k60Date(V.prepared) || '_______________') + '</p><p><b>' + esc(String(s.rep || '[NAME OF REPRESENTATIVE]').toUpperCase()) + '</b><br>' + esc(s.des || 'Authorized Representative') + '<br><b>' + esc(s.name || '[SUPPLIER]') + '</b><br>' + esc(s.addr || '') + '</p>' +
     '<p style="text-align:justify">The PhilHealth Regional Office NCR (PRO NCR) requests the validation of the price of the item(s) below for Direct Acquisition under RA 12009 and its IRR. Please state your best price, sign, and return this form from <b>' + (k60Date(V.from) || '__________') + '</b> to <b>' + (k60Date(V.to) || '__________') + '</b>.</p>' +
     '<table class="k60lt"><tr><th style="width:8%">Qty</th><th style="width:10%">Unit</th><th>Description</th><th style="width:16%">Unit price</th><th style="width:16%">Total</th></tr>' + rows + '</table>' +
-    '<p style="margin-top:10pt">Approved Budget for the Contract: <b>₱' + peso(p.ABC) + '</b> · PR No. ' + esc(p.PR_No) + '</p><p style="margin-top:26pt"><b>[NAME OF HEAD, PROCUREMENT UNIT]</b><br>Head, Procurement Unit<br>PRO NCR</p>' +
+    '<p style="margin-top:10pt">Approved Budget for the Contract: <b>₱' + peso(p.ABC) + '</b> · PR No. ' + esc(p.PR_No) + '</p><p style="margin-top:26pt"><b>' + nm170(d, 'pu') + '</b><br>Head, Procurement Unit<br>PRO NCR</p>' +
     '<p style="margin-top:18pt">Submitted by: ______________________ &nbsp; Signature: ______________ &nbsp; Date: ____________</p></div>' + k60Ft() + '</div>'; }
 function k62Mail(d, V, no) { var s = k62Sup(V.supplier) || {};
   return { to: s.email || '', subject: 'Request for Price Validation · ' + (no || 'RPV') + ' · ' + String(d.pr.Particulars || '').replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -18513,7 +18539,7 @@ function k64Lock(d, id) { return k64Back(d, id) ? '' : '<div class="note" style=
 function k64Rows(rows) { return '<table class="k60dl">' + rows.map(function (r) { return '<tr><td>' + esc(r[0]) + '</td><td class="cl">:</td><td>' + esc(r[1] || '') + '</td></tr>'; }).join('') + '</table>'; }
 var K64_BAC = { name: '', title: 'BAC Chairperson, PRO NCR' }, K64_SBAC = { name: '', title: 'Head, SBAC' };
 function k64LtrBac(d, V) { var p = d.pr, w = k64Win(d), t = k64Tpl(d);
-  return k60Memo({ date: k60Date(V.prepared), to: null, toD: 'BAC Chairperson<br>PRO NCR', thru: {}, thruD: 'Head, SBAC', subj: 'PRESENTATION OF PROCUREMENT DOCUMENTS FOR ' + (t === 'lov' ? 'NEGOTIATED PROCUREMENT (LEASE OF VENUE)' : 'DIRECT CONTRACTING'),
+  return k60Memo({ date: k60Date(V.prepared), to: who170(d, 'bac'), toD: 'BAC Chairperson<br>PRO NCR', thru: who170(d, 'sbac') || {}, thruD: 'Head, SBAC', from: (d.memo || {}).from, subj: 'PRESENTATION OF PROCUREMENT DOCUMENTS FOR ' + (t === 'lov' ? 'NEGOTIATED PROCUREMENT (LEASE OF VENUE)' : 'DIRECT CONTRACTING'),
     open: 'Respectfully endorsed to the Bids and Awards Committee, through the SBAC, are the procurement documents of the following for ' + (t === 'lov' ? 'Negotiated Procurement (Lease of Venue) under Section 35.9' : 'Direct Contracting under Section 31') + ' of RA No. 12009:',
     body: k64Rows([['PR No.', p.PR_No], ['Project', k64Title(d)], ['ABC', '₱' + peso(p.ABC)], ['End-user', p.End_User || '']].concat(t === 'dc' && w.id ? [['Identified supplier', w.name]] : [])) + '<p>For the deliberation and appropriate action of the Committee.</p>',
     att: ['Purchase Request and supporting documents'] }); }
@@ -18526,10 +18552,10 @@ function k64LtrInv(d, V, sup) { var s = sup || {}, t = k64Title(d), it = functio
     it(2, 'Evaluation of Documents:', 'This procurement shall be subject to post-qualification evaluation. Upon receipt of the required original documentary submissions, the same shall be endorsed to the Technical Working Group (TWG) for evaluation and determination of compliance with post-qualification requirements. Upon completion of the post-qualification process, the TWG shall submit its report to the Bids and Awards Committee (BAC) for deliberation and for the issuance of a recommendation to the Head of the Procuring Entity (HoPE) as to where the contract shall be awarded.') +
     it(3, 'Issuance of NOA', 'The Notice of Award shall be issued only upon approval by the HoPE of the BAC Resolution recommending the award of the contract.') +
     it(4, 'Issuance of Contract/PO', 'The Contract/PO shall be issued upon full compliance with all documentary requirements and completion of the procurement process as outlined above.') +
-    '<p style="text-align:justify">In order to commence the evaluation process and expedite this procurement, your prompt and full cooperation in the submission of the RFQ and all required documents is hereby requested.</p><p>Thank you.</p><p style="margin-bottom:26pt">Best regards,</p><p><b>[NAME OF HEAD, PROCUREMENT UNIT]</b><br>Head, Procurement Unit<br>PhilHealth Regional Office - NCR</p></div>' + k60Ft() + '</div>'; }
+    '<p style="text-align:justify">In order to commence the evaluation process and expedite this procurement, your prompt and full cooperation in the submission of the RFQ and all required documents is hereby requested.</p><p>Thank you.</p><p style="margin-bottom:26pt">Best regards,</p><p><b>' + nm170(d, 'pu') + '</b><br>Head, Procurement Unit<br>PhilHealth Regional Office - NCR</p></div>' + k60Ft() + '</div>'; }
 function k64LtrTwg(d, V) { var p = d.pr, w = k64Win(d), s = w.s || {}, t = k64Title(d);
   var L = ['Original Proposal / Quotation;', 'Technical Specifications;'].concat(k64Tpl(d) === 'dc' ? ['Certificate of Exclusive Distributorship;'] : []).concat(['PhilGEPS Platinum Membership and Eligibility Documents;']), E = ['Mayor’s Business Permit', 'Tax Clearance', 'Proof of PhilHealth Contribution', 'Annual ITR', 'Notarized Omnibus Sworn Statement', 'Secretary Certificate (Valid Gov’t Issued IDs)'];
-  return k60Memo({ date: k60Date(V.prepared), to: null, toD: 'Chairperson<br>Bids and Awards Committee<br>PhilHealth Regional Office – NCR', thru: {}, thruD: 'Head, SBAC<br>PhilHealth Regional Office – NCR', subj: 'Transmittal of Procurement Documents for Post-Qualification – ' + esc(t),
+  return k60Memo({ date: k60Date(V.prepared), to: who170(d, 'bac'), toD: 'Chairperson<br>Bids and Awards Committee<br>PhilHealth Regional Office – NCR', thru: who170(d, 'sbac') || {}, thruD: 'Head, SBAC<br>PhilHealth Regional Office – NCR', from: (d.memo || {}).from, subj: 'Transmittal of Procurement Documents for Post-Qualification – ' + esc(t),
     open: 'We are respectfully endorsing the procurement documents of <b>' + esc(w.name) + '</b> for the project: <b>' + esc(t) + ' / PR: ' + esc(p.PR_No) + '</b>',
     body: '<p>This endorsement is for the conduct of <b>Technical Evaluation and Post-Qualification</b> as required under <b>' + (k64Tpl(d) === 'lov' ? 'Negotiated Procurement (Lease of Venue)</b> (Section 35.9, RA 12009)' : 'Direct Contracting</b> (Section 31, RA 12009)') + '.</p><p style="margin-bottom:2pt">Attached for your review are the following:</p><ol style="margin-top:0">' +
       L.map(function (x, i) { return '<li>' + esc(x) + (i === L.length - 1 ? '<ul>' + E.map(function (e) { return '<li>' + esc(e) + '</li>'; }).join('') + '</ul>' : '') + '</li>'; }).join('') + '</ol><p>For your appropriate action. Thank you.</p>' +
@@ -18539,9 +18565,9 @@ function k64LtrNoa(d, V, no) { var w = k64Win(d), s = w.s || {}, t = k64Title(d)
     '<p><b>' + esc(String(s.rep || '[NAME OF REPRESENTATIVE]').toUpperCase()) + '</b><br>' + esc(s.des || '[Position]') + '<br><b>' + esc(w.name) + '</b><br>' + esc(s.addr || '[Address]') + '</p>' +
     '<p style="text-align:justify">Notice is hereby served that you have been awarded the contract to supply for the PhilHealth Regional Office – National Capital Region (PRO-NCR) with <b>' + esc(t) + '</b> for an aggregate amount of <b>' + esc(v5words(w.amount)) + ' (Php' + v5pe(w.amount) + ')</b> based on the quotation submitted on ' + (esc(lov ? '' : k60Date((k62M(d, 'dcrev').values || {}).received)) || '_______________') + (lov ? ', Negotiated Procurement (Lease of Venue), Sec. 35.9' : ', Direct Contracting Sec. 31') + ' of R.A. 12009.</p>' +
     '<p style="text-align:justify">The same recommendation for procurement being approved, you are hereby issued this Notice of Award to proceed with the subject procurement subject to posting of warranty security in accordance with the IRR of RA 12009.</p>' +
-    '<p style="margin-bottom:26pt">Very truly yours,</p><p><b>[NAME OF HOPE]</b><br>Vice President<br>PRO NCR</p><p style="margin:12pt 0 24pt">Recommended by:</p><p><b>[NAME]</b><br>Chairperson, Bids and Awards Committee<br>PRO NCR</p><p style="margin-top:14pt">Conforme:<br><br>________________________<br>________________________<br>Date: ____________________</p></div>' + k60Ft() + '</div>'; }
+    '<p style="margin-bottom:26pt">Very truly yours,</p><p><b>' + nm170(d, 'hope') + '</b><br>Vice President<br>PRO NCR</p><p style="margin:12pt 0 24pt">Recommended by:</p><p><b>' + nm170(d, 'bac') + '</b><br>Chairperson, Bids and Awards Committee<br>PRO NCR</p><p style="margin-top:14pt">Conforme:<br><br>________________________<br>________________________<br>Date: ____________________</p></div>' + k60Ft() + '</div>'; }
 function k64LtrBel(d, V) { var p = d.pr, w = k64Win(d), pq = k62M(d, 'twg').values || {}, t = k64Title(d);
-  return k60Memo({ date: k60Date(V.prepared), to: null, toD: 'Chairperson<br>Bids and Awards Committee<br>PhilHealth Regional Office – NCR', thru: {}, thruD: 'Head, SBAC<br>PhilHealth Regional Office – NCR', subj: 'Endorsement of Procurement Project (' + esc(t) + ')',
+  return k60Memo({ date: k60Date(V.prepared), to: who170(d, 'bac'), toD: 'Chairperson<br>Bids and Awards Committee<br>PhilHealth Regional Office – NCR', thru: who170(d, 'sbac') || {}, thruD: 'Head, SBAC<br>PhilHealth Regional Office – NCR', from: (d.memo || {}).from, subj: 'Endorsement of Procurement Project (' + esc(t) + ')',
     open: 'We respectfully request to include the following project in the agenda of the next BAC meeting:',
     body: k64Rows([['Project Name', t], ['End-user', p.End_User || ''], ['PR No.', p.PR_No], ['ABC', 'Php ' + peso(p.ABC)], ['Contract Cost', 'Php ' + peso(w.amount)], ['Supplier', w.name]]) +
       '<p style="text-align:justify">Based on the <b>Post-Qualification</b> conducted' + (pq.presented ? ' on ' + esc(k60Date(pq.presented)) : '') + ', the Technical Working Group (TWG) has found the bid and documentary requirements of <b>' + esc(w.name) + '</b> to be responsive.</p><p>In view of this, we are forwarding this project for the Committee’s appropriate action and recommendation of award.</p><p>For your consideration and approval. Thank you.</p>' }); }
@@ -18550,10 +18576,10 @@ function k64LtrNtp(d, V, no) { var w = k64Win(d), s = w.s || {}, t = k64Title(d)
     '<p><b>' + esc(String(s.rep || '[NAME OF REPRESENTATIVE]').toUpperCase()) + '</b><br><i>Authorized Representative</i><br><b>' + esc(w.name) + '</b><br>' + esc(s.addr || '[Address]') + '</p><p>Dear ' + esc(s.rep || '[Mr./Ms. Surname]') + ':</p>' +
     '<p style="text-align:justify">The attached Contract Agreement as having been approved, this Notice to Proceed is hereby given to <b>' + esc(w.name) + '</b> for the ' + esc(t) + ' and performing the services under the terms and conditions provided in the contract, effective upon receipt of this notice.</p>' +
     '<p style="text-align:justify">Please acknowledge receipt and acceptance of this notice by signing the copies in the space provided below. Keep one copy and return the three (3) other copies to the Procurement Unit in the PhilHealth Regional Office National Capital Region (PRO NCR).</p>' +
-    '<p style="margin-bottom:26pt">Very truly yours,</p><p><b>[NAME OF HOPE]</b><br>Vice President &amp; Head of Procuring Entity<br>PhilHealth Regional Office NCR</p><p style="margin:12pt 0 24pt">Recommended by:</p><p><b>[NAME]</b><br>Head, Management Services Division<br>PhilHealth Regional Office NCR</p>' +
+    '<p style="margin-bottom:26pt">Very truly yours,</p><p><b>' + nm170(d, 'hope') + '</b><br>Vice President &amp; Head of Procuring Entity<br>PhilHealth Regional Office NCR</p><p style="margin:12pt 0 24pt">Recommended by:</p><p><b>' + nm170(d, 'msd') + '</b><br>Head, Management Services Division<br>PhilHealth Regional Office NCR</p>' +
     '<table style="width:100%;border-collapse:collapse;margin-top:14pt"><tr><td style="width:55%">I acknowledge receipt of this Notice on :</td><td style="border-bottom:.5px solid #000"></td></tr><tr><td>Name of Representative of the Bidder :</td><td style="border-bottom:.5px solid #000"></td></tr><tr><td>Authorized Signature :</td><td style="border-bottom:.5px solid #000"></td></tr></table></div>' + k60Ft() + '</div>'; }
 function k64LtrLegal(d, V) { var p = d.pr, w = k64Win(d);
-  return k60Memo({ date: k60Date(V.prepared), to: null, toD: 'Head, Legal Office<br>PRO NCR', subj: 'Review of Procurement Documents and Draft Contract – ' + esc(k64Title(d)),
+  return k60Memo({ date: k60Date(V.prepared), to: who170(d, 'legal'), toD: 'Head, Legal Office<br>PRO NCR', from: (d.memo || {}).from, subj: 'Review of Procurement Documents and Draft Contract – ' + esc(k64Title(d)),
     open: 'Respectfully endorsed for review are the procurement documents and the draft contract of the following:', body: k64Rows([['PR No.', p.PR_No], ['Project', k64Title(d)], ['Venue', w.name], ['Contract Cost', 'Php ' + peso(w.amount)]]) + '<p>For your review and clearance. Thank you.</p>', att: ['Procurement documents', 'Draft contract'] }); }
 function k64Abs(d, Q, V) { var p = d.pr, abc = Number(p.ABC) || 0, L = Q.filter(function (q) { return k62Num(q.amount); }).slice().sort(function (a, b) { return k62Num(a.amount) - k62Num(b.amount); });
   var rk = function (i) { return i === 0 ? (L.length === 1 ? 'Single Calculated Quotation' : 'Lowest Calculated Quotation') : i === L.length - 1 ? 'Highest quoted price' : (i + 1) + (['st', 'nd', 'rd'][i] || 'th') + ' Lowest quoted price'; };
@@ -18909,7 +18935,7 @@ k64Abs = function (d, Q, V) { var p = d.pr, abc = Number(p.ABC) || 0, rq = k62M(
     L.map(function (q, i) { var s = k62Sup(q.id) || {}, a = k62Num(q.amount), doc = q === win ? (lack.some(function (z) { return !z.done; }) ? 'not yet complete' : 'compliant') : '';
       return '<tr><td style="' + td + ';text-align:center;font-weight:bold">' + (i + 1) + '</td><td style="' + td + '">' + esc(q.name) + '</td><td style="' + td + '">' + esc(s.addr || '') + (s.email ? '<br>' + esc(s.email) : '') + '</td><td style="' + td + ';text-align:center;font-weight:bold">' + doc + '</td><td style="' + td + ';text-align:center">' + (a ? peso(a) : '') + '</td><td style="' + td + ';text-align:center;font-weight:bold">' + rk(q) + '</td></tr>'; }).join('') +
     '<tr><td colspan="6" style="padding-top:8pt;text-align:justify">This is to certify that the above requested for procurement of ' + esc(k64Title(d)) + ' was posted for Request for Quotation from ' + per + '.' + (win ? ' Resolved, that based on the above Abstract of Quotation, <b>' + esc(win.name) + '</b>, is found to be the LOWEST CALCULATED QUOTATION received. Further, this office recommends to BAC TWG for Post Qualification Evaluation to determine the responsiveness of its quotation, compliance to Technical Requirements and Documentary Eligibility.' : '') + '</td></tr>' +
-    '<tr><td colspan="3" style="padding-top:14pt">Prepared by:</td><td colspan="3" style="padding-top:14pt">Approved by:</td></tr><tr><td colspan="6" style="height:26pt"></td></tr><tr><td colspan="3"><b>[NAME]</b><br>Procurement Unit<br>PRO NCR</td><td colspan="3"><b>[NAME]</b><br>Head, SBAC<br>PRO NCR</td></tr></table></div>' + k60Ft() + '</div>'; };
+    '<tr><td colspan="3" style="padding-top:14pt">Prepared by:</td><td colspan="3" style="padding-top:14pt">Approved by:</td></tr><tr><td colspan="6" style="height:26pt"></td></tr><tr><td colspan="3"><b>' + esc(String(p.Processor || '________________________').toUpperCase()) + '</b><br>Procurement Unit<br>PRO NCR</td><td colspan="3"><b>' + nm170(d, 'sbac') + '</b><br>Head, SBAC<br>PRO NCR</td></tr></table></div>' + k60Ft() + '</div>'; };
 
 /* LOV round 2: the "Round 2" result starts round 2 and opens the RFQ again */
 document.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-k63r="Round 2"]'); if (!b) return; var d = S.det.assess; if (!d || !d.pr || kTpl(d.pr.Mode) !== 'lov') return;
@@ -18924,7 +18950,7 @@ function k67Fill(d, V, txt) { var w = k64Win(d), m = { '{DATE}': k60Date(V.prepa
   return String(txt || '').replace(/\{[A-Z_]+\}/g, function (k) { return m[k] !== undefined ? m[k] : k; }); }
 k64LtrLegal = (function (orig) { return function (d, V) { var t = S.tplLegal; if (!t || !String(t.body || '').trim()) return orig.apply(this, arguments);
   var para = function (x) { return esc(k67Fill(d, V, x)).split(/\n\s*\n/).map(function (p) { return '<p style="text-align:justify">' + p.replace(/\n/g, '<br>') + '</p>'; }).join(''); };
-  return k60Memo({ date: k60Date(V.prepared), to: t.forName ? { name: k67Fill(d, V, t.forName), title: k67Fill(d, V, t.forTitle) } : null, toD: t.forTitle || 'Head, Legal Office<br>PRO NCR', thru: t.thruName || t.thruTitle ? { name: t.thruName, title: t.thruTitle } : null,
+  return k60Memo({ date: k60Date(V.prepared), to: t.forName ? { name: k67Fill(d, V, t.forName), title: k67Fill(d, V, t.forTitle) } : who170(d, 'legal'), from: (d.memo || {}).from, toD: t.forTitle || 'Head, Legal Office<br>PRO NCR', thru: t.thruName || t.thruTitle ? { name: t.thruName, title: t.thruTitle } : null,
     subj: esc(k67Fill(d, V, t.subject || 'Review of Procurement Documents and Draft Contract – {PROJECT}')), body: para(t.body), att: String(t.att || '').split('\n').map(function (x) { return esc(k67Fill(d, V, x.trim())); }).filter(Boolean) }); }; })(k64LtrLegal);
 k64Legal = (function (orig) { return function (d, tab) { var self = this, a = arguments; call('getLetterTpl', S.token, 'legal').then(function (t) { S.tplLegal = t; }).catch(function () {}).then(function () { orig.apply(self, a); }); }; })(k64Legal);
 function k67TplEditor() { var o = document.createElement('div'); o.className = 'kov kstep'; o.style.zIndex = '10050';
@@ -20949,7 +20975,7 @@ function cert160(d, ABC) { var q = k62M(d, 'rfqs').values || {}, b = function (x
     : 'This is to certify that the above requested items have been posted in PHILGEPS (<b>per IRR of RA 12009 | RuleNo. IV | Section 34</b>) from<br>' + b(q.posted) + ' to ' + b(q.closing) + ' and that the above quotations are existing and lowest prevailing in the market.'; }
 function sig160(d) { var pos = ((d.memo || {}).pos || []), sb = pos.filter(function (x) { return /sbac|secretariat/i.test((x.label || '') + ' ' + (x.title || '')); })[0] || {}, pu = d.coaSig && d.coaSig.name && /procurement/i.test(d.coaSig.title || '') ? d.coaSig : {};
   var c = function (n, t) { return '<td><b>' + esc(String(n).toUpperCase()) + '</b><br>' + esc(t) + '<br>PRO NCR</td>'; };
-  return '<table class="sg160">' + (it160(d).length < 2 ? '<colgroup><col style="width:33.6%"><col style="width:28.6%"><col></colgroup>' : '<colgroup><col style="width:34%"><col style="width:42.4%"><col></colgroup>')+'<tr><td>Prepared by:</td><td>Recommended by:</td><td>Approved by:</td></tr><tr><td class="gap"></td><td></td><td></td></tr><tr>' + c(d.pr.Processor || '[Processor]', 'Procurement Unit') + c(pu.name || '[Head, Procurement Unit]', 'Head, Procurement Unit') + c(sb.name || '[Head, SBAC]', 'Head, SBAC') + '</tr></table>'; }
+  return '<table class="sg160">' + (it160(d).length < 2 ? '<colgroup><col style="width:33.6%"><col style="width:28.6%"><col></colgroup>' : '<colgroup><col style="width:34%"><col style="width:42.4%"><col></colgroup>')+'<tr><td>Prepared by:</td><td>Recommended by:</td><td>Approved by:</td></tr><tr><td class="gap"></td><td></td><td></td></tr><tr>' + c(d.pr.Processor || '[Processor]', 'Procurement Unit') + c(pu.name || (off170(d, 'pu') || {}).name || '________________________', 'Head, Procurement Unit') + c(sb.name || (off170(d, 'sbac') || {}).name || '________________________', 'Head, SBAC') + '</tr></table>'; }
 function aoc160(d, R, n, ABC, day) { var it = it160(d), p = d.pr, ttl = esc(k64Title(d)), h = '', dt = esc(k60Date(day) || ''), rec = esc(k60Date(String(p.Date_Received || '').slice(0, 10)) || ''), cg = function (W) { var T = W.reduce(function (a, b) { return a + b; }, 0); return '<colgroup>' + W.map(function (w) { return '<col style="width:' + (w / T * 100).toFixed(2) + '%">'; }).join('') + '</colgroup>'; };
   var rm = R.map(function (q, i) { return v8rmk(q, i, n, ABC); }), m = function (x) { return x ? v5pe(x) : '-'; };
   if (it.length < 2) { var x = it[0] || { qty: '1', unit: 'Lot' }, off = String(p.Office || ''), hit = function (k) { return new RegExp(k, 'i').test(off) ? esc(x.qty) : ''; };
@@ -21768,7 +21794,7 @@ function per164(a, b) { var x = String(a || '').match(/^(\d{4})-(\d{2})-(\d{2})/
 /* names and emails on the RFQ: Master data › Names and signatories › RFQ contacts */
 function con164(d) { var m = d.memo || {}, L = m.rfq || [], pos = m.pos || [], by = function (re) { return L.filter(function (x) { return re.test(x.label || ''); }); }, b = by(/buyer|canvasser/i), pu = by(/procurement/i)[0] || {}, sb = by(/sbac|secretariat/i)[0] || {};
   var cs = d.coaSig && d.coaSig.name && /procurement/i.test(d.coaSig.title || '') ? d.coaSig.name : m.from && m.from.name && /procurement/i.test(m.from.title || '') ? m.from.name : '', ps = pos.filter(function (x) { return /sbac|secretariat/i.test((x.label || '') + ' ' + (x.title || '')); })[0] || {};
-  return { b1: b[0] || {}, b2: b[1] || {}, pu: { name: pu.name || cs, title: pu.title }, sb: { name: sb.name || ps.name, title: sb.title } }; }
+  return { b1: b[0] || {}, b2: b[1] || {}, pu: { name: pu.name || cs || (off170(d, 'pu') || {}).name, title: pu.title }, sb: { name: sb.name || ps.name || (off170(d, 'sbac') || {}).name, title: sb.title } }; }
 function pg164(h) { return '<div class="d5noa k60l rq8"><div class="k60b">' + k60Lh() + '<div class="r8">' + h + '</div></div>' + k60Ft() + '</div>'; }
 function hgt164(h) { var b = document.createElement('div'); b.className = 'v90paper'; b.style.cssText = 'position:fixed;left:-20000px;top:0;width:190mm;padding:0;visibility:hidden'; b.innerHTML = '<div class="d5noa k60l rq8" style="height:auto;display:block;overflow:visible">' + h + '</div>'; document.body.appendChild(b); return b; }
 rfqDoc = function (d, f) {
