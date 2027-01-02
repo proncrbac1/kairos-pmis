@@ -10858,8 +10858,14 @@ function kOpenStep(view, id) {
 }
 function kSlipPreview(d) {
   var v = S.rt && S.rt.no === d.pr.PR_No ? S.rt.v : rtVals(d);
-  var w = kWin('Routing slip preview · ' + d.pr.PR_No, '<div class="rs-wrap kprev">' + routingSlip(d, v, true) + '</div>', '<span style="flex:1"></span><button type="button" class="btn primary" data-kx>Close</button>');
+  var w = kWin('Routing slip preview · ' + d.pr.PR_No, '<div class="rs-wrap kprev">' + routingSlip(d, v, true) + '</div>', '<span style="flex:1"></span><button type="button" class="btn" data-kx>Close</button><button type="button" class="btn primary" data-k169="print">Print</button>');
   w.querySelector('.kwin').classList.add('kwide2');
+  var btn = w.querySelector('[data-k169="print"]'), slip = function () { return routingSlip(d, v, d.pr.Status === ST.ACK); };
+  k169Save(btn.parentNode, btn, slip, d.pr.PR_No);
+  btn.onclick = function () {
+    printSlip(slip(), d.pr.Status !== ST.PROC ? null : function () {   /* a PR in process: the same record as Reprint routing slip */
+      call('markRoutingPrinted', S.token, d.pr.PR_No).catch(fail("Couldn't record the reprint for " + d.pr.PR_No)); });
+  };
 }
 function kRecAct(view, a) {
   var d = S.det[view]; if (!d) return; var p = d.pr;
@@ -15966,7 +15972,7 @@ function v90Dress(win) {
   var foot = win.querySelector('.kwf, .kt2foot'); if (!foot) return;
   if (win.classList.contains('v90one')) return;   /* v90b: these windows carry their own Print ▾ and in-place buttons */
   var host = foot.querySelector('.dt-foot') || foot;
-  var prs = [].filter.call(win.querySelectorAll('button'), function (b) { return !b.closest('.v90pmw') && !b.closest('.kwt') && V90_PRINT.test(b.textContent) && !b.disabled && (b.offsetParent !== null || b.classList.contains('v90hid')); });
+  var prs = [].filter.call(win.querySelectorAll('button'), function (b) { return !b.closest('.v90pmw') && !b.closest('.kwt') && !b.hasAttribute('data-k169') && V90_PRINT.test(b.textContent) && !b.disabled && (b.offsetParent !== null || b.classList.contains('v90hid')); });
   prs.slice().forEach(function (b) { if (!b.closest('.kwb')) return; [].forEach.call(b.parentNode.querySelectorAll(':scope > button'), function (x) { if (prs.indexOf(x) < 0 && !x.disabled) prs.push(x); }); });
   if ((prs.length || win.querySelector('.v5pv') || win.querySelector('.kt2prev .rbpaper')) && !foot.querySelector('.v90pmw') && !win.closest('.mdov')) {
     host.insertAdjacentHTML('afterbegin', '<span class="v90pmw"><button type="button" class="btn" data-v90pm>Print ▾</button></span>');
@@ -21370,5 +21376,69 @@ v48Mine = (function (orig) { return function (t) { var c = can167(t); return c ?
 /* post-procurement's page names their own work, not the processor's step */
 kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, arguments); try { var d = S.det.post; if (view === 'post' && on167(d) && d.pr.Status === ST.PROC) { var h = document.querySelector('#kRecP .v40ph'); if (h) [].forEach.call(h.querySelectorAll('*'), function (e) { if (!e.children.length && /^In process · /.test(e.textContent)) e.textContent = 'In process · Post-procurement'; }); } } catch (e) { console.log('v167 badge', e); } return r; }; })(kRecDraw);
 </script><!--/v167-->
+<style id="v169print">@media print{.rs-paper,.rs-paper *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}}.k169pg .rs-row>i.sh{background:#e6eaf1!important}</style>
+<script>
+/* v169: preview windows print the paper, never the popup. Print / Save PDF / Save JPG on the routing slip preview; Ctrl+P and the browser's Print do the same. */
+(function () {
+  var PAPERS = '.rs-paper,.slip,.k5,.rbpaper,.v90paper,.mm-paper,.hd-paper,.rpaper,.v6pf,.rq-doc,.d5pg,.d5noa,.v8aoq';
+  var shown = function (e) { return e.getClientRects().length > 0 && !e.closest('#printArea') && getComputedStyle(e).visibility !== 'hidden'; };
+  var topPopup = function () { var L = [].filter.call(document.querySelectorAll('.v90pv,.kov,.mdov,#overlay,#retOv'), shown); return L.filter(function (e) { return e.classList.contains('v90pv'); }).pop() || L.pop() || null; };
+  /* the paper on screen, as the HTML to print */
+  function paperOf() {
+    var root = topPopup() || document.body, box = root.querySelector('.v90paper');
+    if (box && shown(box)) return box.innerHTML;
+    var L = [].filter.call(root.querySelectorAll(PAPERS), function (e) { return shown(e) && !(e.parentElement && e.parentElement.closest(PAPERS)); });
+    if (!L.length) return '';
+    var pv = L[0].closest('.v5pv'); return pv ? pv.innerHTML : L.map(function (e) { return e.outerHTML; }).join('');
+  }
+  var mine = false;
+  window.addEventListener('beforeprint', function () {
+    var b = document.body; if (b.classList.contains('printing') || b.classList.contains('gl-printing')) return;
+    var html = paperOf(); if (!html) return;
+    $('printArea').innerHTML = kSlipFit(html); b.classList.add('printing'); mine = true; v155Fit($('printArea'));
+  });
+  window.addEventListener('afterprint', function () { if (!mine) return; mine = false; document.body.classList.remove('printing'); });
+  document.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || String(e.key).toLowerCase() !== 'p' || document.getElementById('glPv')) return;
+    var top = topPopup(), btn = top && top.querySelector('[data-p],[data-k169="print"]'), html = btn ? '' : paperOf();
+    if (!btn && !html) return;
+    e.preventDefault(); e.stopPropagation(); if (btn) btn.click(); else printSlip(html);
+  }, true);
+
+  /* the slip as a picture of one A4 page, drawn with its print look */
+  var H = null;
+  function h2p() { return H || (H = new Promise(function (ok, no) { if (window.html2pdf) return ok(window.html2pdf); var sc = document.createElement('script'); sc.src = 'html2pdf.bundle.min.js';
+    sc.onload = function () { ok(window.html2pdf); }; sc.onerror = function () { H = null; no(new Error('The PDF maker could not load. Check the internet connection.')); }; document.head.appendChild(sc); })); }
+  function page(html) {
+    return h2p().then(function (lib) {
+      var host = document.createElement('div'); host.style.cssText = 'position:fixed;left:-12000px;top:0';
+      host.innerHTML = '<div class="rs-measure k169pg" style="width:182mm;background:#fff;color-scheme:light">' + kSlipFit(html) + '</div>'; document.body.appendChild(host);
+      return lib().set({ margin: 0, html2canvas: { scale: 2, backgroundColor: '#ffffff', scrollX: 0, scrollY: 0 } }).from(host.firstChild).toCanvas().get('canvas').then(function (c) {
+        host.remove(); var mm = c.width / 182, a4 = document.createElement('canvas'); a4.width = Math.round(210 * mm); a4.height = Math.round(297 * mm);
+        var g = a4.getContext('2d'), k = Math.min(1, 269 * mm / c.height); g.fillStyle = '#fff'; g.fillRect(0, 0, a4.width, a4.height);
+        g.drawImage(c, (a4.width - c.width * k) / 2, 14 * mm, c.width * k, c.height * k); return { lib: lib, cv: a4 };
+      }, function (e) { host.remove(); throw e; });
+    });
+  }
+  function save(blob, name) { var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 4000); }
+  function file(html, no, kind) {
+    return page(html).then(function (x) {
+      var name = 'Routing slip ' + no + '.' + kind;
+      if (kind === 'jpg') return new Promise(function (ok) { x.cv.toBlob(function (b) { save(b, name); ok(); }, 'image/jpeg', .94); });
+      return x.lib().set({ margin: 0, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(document.createElement('div')).toPdf().get('pdf').then(function (p) {
+        while (p.internal.getNumberOfPages() > 1) p.deletePage(p.internal.getNumberOfPages());
+        p.addImage(x.cv.toDataURL('image/jpeg', .94), 'JPEG', 0, 0, 210, 297); save(p.output('blob'), name); });
+    }).catch(fail("Couldn't save the routing slip of " + no));
+  }
+  /* Save PDF and Save JPG buttons, placed before "before" */
+  window.k169Save = function (foot, before, html, no) {
+    ['pdf', 'jpg'].forEach(function (kind) { var b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.dataset.k169 = kind; b.textContent = 'Save ' + kind.toUpperCase();
+      b.onclick = function () { b.disabled = true; file(html(), no, kind).then(function () { b.disabled = false; }); }; foot.insertBefore(b, before); });
+  };
+  v90OpenPv = (function (orig) { return function (t, html, printFn) { var r = orig.apply(this, arguments);
+    if (String(html).indexOf('class="rs-paper') >= 0) { var L = document.querySelectorAll('.v90pv'), w = L[L.length - 1], f = w.querySelector('.kwf'), no = (String(t).match(/\d{2}-\d{4}/) || ['slip'])[0]; k169Save(f, f.querySelector('[data-p]'), function () { return html; }, no); }
+    return r; }; })(v90OpenPv);
+})();
+</script><!--/v169print-->
 </body>
 </html>
