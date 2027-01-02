@@ -4957,6 +4957,7 @@ function saveLetterPR(token, prNo, id, tid, o) {
     if (r.Status === ST.ACK) { putRow_(TAB.reg, r._row, { Status: ST.PROC, Custody: r.Processor, Routing_Slip: r.Routing_Slip || at, Updated_By: u.name, Updated_At: at }); log_(u.name, prNo, 'Procurement started', 'first letter saved'); r = findPR_(prNo); }
     var TR = trOf_(prNo), lock = !!m && ltrLocked_(TR, id), was = JSON.stringify(v);
     if (m && ltrDone_(m)) throw new Error('This letter is already completed.');
+    if (m && Number(o.rev || 0) !== Number(v.rev || 0) && !o.over) throw new Error('SAMELTR' + String(m.By || ''));   // two people in the same letter: the screen asks first
     if (!lock) {
       var c = ltrBody_(o); v.date = ltrTx_(o.date, 10); if (!v.date) throw new Error('Type the date of the letter.'); okDate_(v.date, 'Date of the letter'); if (v.date > td) throw new Error('The date of the letter cannot be in the future.');
       ['to', 'thru', 'from'].forEach(function (k) { v[k] = ltrName_(r, c[k]); }); v.subj = c.subj; v.body = c.body; v.att = c.att;
@@ -4966,6 +4967,7 @@ function saveLetterPR(token, prNo, id, tid, o) {
       v.sent = ltrTx_(o.sent, 10); v.how = ['By hand, through the RP', 'Email', 'Courier'].indexOf(o.how) >= 0 ? o.how : ''; v.recv = ltrTx_(o.recv, 120); v.rcopy = ltrTx_(o.rcopy, 300); v.rcopyUrl = ltrTx_(o.rcopyUrl, 500);
       if (v.sent) { okDate_(v.sent, 'Date sent'); if (v.sent > td) throw new Error('The date sent cannot be in the future.'); if (v.back && v.sent < v.back) throw new Error('The letter cannot be sent before it came back signed (' + v.back + ').'); }
     }
+    if (JSON.stringify(v) !== was) v.rev = Number(v.rev || 0) + 1;
     var done = !!m && ltrBack_(TR, id) && !!v.sent && !!v.how && !!v.recv, no = m ? m.Doc_No : takeSeries_('LTR', SERIES.LTR.key(v.date), SERIES.LTR), name = m ? m.Step : T.name;
     var row = { PR_No: prNo, Step: name, Doc_No: no, Data: JSON.stringify(v), Done: done ? 'Yes' : 'No', Done_At: done ? at : '', By: u.name, At: at };
     if (m) putRow_(TAB.ms, m._row, row); else { id = 'ltr-' + no.slice(8); addRow_(TAB.ms, Object.assign({ Step_Id: id, Started_At: at }, row)); }
@@ -23616,7 +23618,9 @@ var L173 = (function () {
       save: function (V2, draft, go) {
         if (!lk) { var L = missing(V); if (L.length) { k156Say('Not saved yet', 'Please fill in:', L); return Promise.resolve(null); } }
         var tabN = +((F.w.querySelector('.k63tabs .on') || { dataset: {} }).dataset.k63t || 0), o = Object.assign(send(V), { date: V.date, sent: V.sent, how: V.how, recv: V.recv, rcopy: V.rcopy, rcopyUrl: V.rcopyUrl, lane: view === 'post' ? 'post' : 'proc' });
-        return call('saveLetterPR', S.token, d.pr.PR_No, l ? l.id : '', l ? '' : t.id, o).then(function (r) { said = { id: r.ltrId, last: tabN === 2 }; return r; }); },
+        o.rev = l ? l.v.rev || 0 : 0; var put = function () { return call('saveLetterPR', S.token, d.pr.PR_No, l ? l.id : '', l ? '' : t.id, o); };
+        return put().catch(function (e) { var z = /^SAMELTR(.*)$/.exec(e.message || ''); if (!z) throw e;
+          return ask({ tone: 'a', title: 'Someone else saved this letter', sub: 'PR ' + d.pr.PR_No + (z[1] && z[1] !== S.user.name ? ' · ' + z[1] : ''), msg: 'This letter changed after you opened the window. If you save yours, it replaces that entry.', ok: 'Save mine', cancel: 'Go back' }).then(function (y) { if (!y) throw new Error('Not saved yet. What you typed is still in the window.'); o.over = 1; return put(); }); }).then(function (r) { said = { id: r.ltrId, last: tabN === 2 }; return r; }); },
       reopen: function (r, n) { var k = said ? said.id : id, last = said && said.last; win(r, k, '', n, view); if (!last) return; var x = one(r, k); if (x.done) finished(x); else { l = x; d = r; id = k; notYet(lack()); } },
       change: function (e, paint) { var q = e.target; if (q.dataset.k153up) { var a = q.dataset.k153up.split('|'); k63Upload(d, q.files, $('k153u_' + a[0]), function (r) { V[a[0]] = r.map(function (f) { return f.name; }).join(', '); V[a[1]] = (r[0] || {}).url || ''; paint(); }); } },
       click: function (e, paint) { var b = e.target.closest('[data-k153t]'); if (b) { V[b.dataset.k153t] = todayISO(); paint(); } } });
