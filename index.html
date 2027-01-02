@@ -1150,7 +1150,7 @@ function full_(r) {
   };
 }
 
-/* Names printed on the endorsement memos (v21), from Settings › Signatories. Blank = a line to write on. */
+/* Names printed on the endorsement memos (v21), from Master data › Names and signatories. Blank = a line to write on. */
 function memoNames_(r) {
   var m = sigOf_('Endorsement memos'), heads = sigOf_('End-user heads'), sn = sigOf_('SNOD / SNOSS');
   var pick = function (re) { return m.filter(function (x) { return re.test(x.label); })[0] || null; };
@@ -3967,7 +3967,8 @@ function trackPage_(code) {
    RTS findings, signatories, fund sources, contract terms and holidays. KAIROS owns these lists now: anything saved here
    shows in every dropdown on the next screen load. Nothing is deleted, only switched off. Every change goes to Settings_Log.
    "Get new from the live tracker" only ADDS rows KAIROS doesn't have yet; it never overwrites or clears. */
-var MD_SIG_REPORTS = ['COA transmittal', 'SNOD / SNOSS', 'Endorsement memos', 'End-user heads', 'RTS letters', 'Executed Contracts', 'PMR', 'PPAs (COA)'];
+var RFQC165 = ['Buyer / Canvasser 1', 'Buyer / Canvasser 2', 'Head, Procurement Unit', 'Head, SBAC'];
+var MD_SIG_REPORTS = ['RFQ contacts', 'NOA and PO / JO', 'COA transmittal', 'SNOD / SNOSS', 'Endorsement memos', 'End-user heads', 'RTS letters', 'Executed Contracts', 'PMR', 'PPAs (COA)'];
 var MD_ROLES = ['RP', 'Processor', 'Supervisor', 'Post-procurement', 'Reports', 'Admin'];
 function mdT_(v, n) { return String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n || 160); }
 function mdK_(v) { return String(v == null ? '' : v).trim().toLowerCase(); }
@@ -3987,7 +3988,7 @@ function getMaster(token) {
       return o; }),
     check: rows_(TAB.check).filter(function (c) { return c.Document; }).map(function (c) { return { mode: String(c.Mode), sub: String(c.SubMode || ''), seq: Number(c.Seq) || 0, doc: String(c.Document), detail: String(c.Detail || ''), pres: String(c.Presentation || ''), type: String(c.Type || 'Required'), active: isYes_(c.Active) }; }),
     find: rows_(TAB.find).filter(function (f) { return f.Document && f.Issue; }).map(function (f) { return { doc: String(f.Document), issue: String(f.Issue), active: isYes_(f.Active), used: used.find[mdK_(f.Document) + '|' + mdK_(f.Issue)] || 0 }; }),
-    sig: (has(TAB.sig) ? rows_(TAB.sig) : []).map(function (r) { return { report: String(r.Report), seq: Number(r.Seq) || 0, label: String(r.Label || ''), name: String(r.Name || ''), title: String(r.Title || ''), active: isYes_(r.Active) }; }),
+    sig: (has(TAB.sig) ? rows_(TAB.sig) : []).map(function (r) { return { report: String(r.Report), seq: Number(r.Seq) || 0, label: String(r.Label || ''), name: String(r.Name || ''), title: String(r.Title || ''), active: isYes_(r.Active) }; }).concat(RFQC165.map(function (l, i) { return { report: 'RFQ contacts', seq: i + 1, label: l, name: '', title: '', active: true }; }).filter(function (x) { return !has(TAB.sig) || !rows_(TAB.sig).some(function (r) { return r.Report === x.report && mdK_(r.Label) === mdK_(x.label); }); })),
     app: (has(TAB.app) ? rows_(TAB.app) : []).filter(function (r) { return ['Fund', 'Term', 'Holiday'].indexOf(r.Category) >= 0; }).map(function (r) { return { cat: String(r.Category), name: String(r.Name), detail: String(r.Detail || ''), seq: Number(r.Seq) || 0, active: isYes_(r.Active) }; }),
     sigReports: MD_SIG_REPORTS, roles: MD_ROLES, lists: lists0_(), today: today_(),
     lastSync: PropertiesService.getScriptProperties().getProperty('LAST_SYNC') || '',
@@ -8893,7 +8894,7 @@ function rfqDoc(d, f) {
     '<p class="rq-title">' + esc(String(f.title || p.Particulars || '').toUpperCase()) + '</p>' +
     '<table class="rq-kv"><tr><td>Approved Budget</td><td><b>: PhP ' + peso(abc) + '</b></td></tr><tr><td>Purchase Request No/s</td><td><b>: ' + esc(p.PR_No) + '</b></td></tr><tr><td>Mode of Procurement</td><td>: ' + esc(mode[0]) + '</td></tr><tr><td>Period of submission</td><td><b>: ' + esc(rfqPeriod(rq.Date2, rq.Date3)) + (f.time && typeof rbTime === 'function' ? ', until ' + rbTime(f.time) : '') + '</b></td></tr><tr><td>Delivery Period</td><td>: ' + esc(f.delivery || '') + '</td></tr>' + (f.place ? '<tr><td>Place of Delivery</td><td>: ' + esc(f.place) + '</td></tr>' : '') + (f.lots && f.lots.length > 1 ? '<tr><td>Lots</td><td>: ' + f.lots.length + ' lots (quotations may be per lot)</td></tr>' : '') + '</table>' +
     '<p>Interested bidders/suppliers of known qualifications are hereby invited to submit a price quotation signed by its authorized representative at the address below and/or thru email to the following addresses:</p>' +
-    '<table class="rq-ct"><tr><td rowspan="2" class="c"><b>PROCUREMENT UNIT, PRO NCR</b><br>Secretariat for the Bids and Awards Committees (SBAC)<br>Philippine Health Insurance Corporation<br>9th Floor, Procurement Unit<br>Panorama Technocenter Bldg.,<br>1029 EDSA Project 7, Quezon City<br>Telephone: (02) 8355-7140<br>(02) 8441-2579</td>' +
+    '<table class="rq-ct"><tr><td rowspan="2" class="c"><b>PROCUREMENT UNIT, PRO NCR</b><br>Secretariat for the Bids and Awards Committees (SBAC)<br>Philippine Health Insurance Corporation<br>19th Floor, Procurement Unit<br>Panorama Technocenter Bldg.,<br>1029 EDSA Project 7, Quezon City<br>Telephone: (02) 8355-7140<br>(02) 8441-2579</td>' +
     '<td><b>[Buyer / Canvasser 1]</b><br>Buyer / Canvasser Designate<br><i><u>buyer1@example.com</u></i></td><td><b>[Buyer / Canvasser 2]</b><br>Buyer / Canvasser Designate<br><i><u>buyer2@example.com</u></i></td></tr>' +
     '<tr><td><b>[Head, Procurement Unit]</b><br>Head, Procurement Unit<br><i><u>procurement@example.com</u></i></td><td><b>[Head, SBAC]</b><br>Head, SBAC<br><i>PRO NCR</i></td></tr></table>' +
     '<p>Supplier who will submit a proposal / offer with the <b>lowest calculated quotation</b> shall be selected. A copy of the following documentary requirements as prescribed in the IRR of RA12009 for ' + esc(mode[1]) + ' shall be submitted within three (3) working days upon <b>NOTIFICATION:</b></p>' +
@@ -10989,7 +10990,7 @@ function drawMsForm(d, x) {
       (x.note ? '<div class="msnote a">' + esc(x.note) + '</div>' : '') +
       (x.doc === 'RFQ' ? '<div class="msprint"><button type="button" class="btn" id="mpRfq">RFQ form: items and print</button><span class="muted">' + (d.rfqForm ? (d.rfqForm.items || []).length + ' item' + ((d.rfqForm.items || []).length === 1 ? '' : 's') + ' saved.' : 'Add the line items, then print the RFQ with Annex A and B.') + '</span></div>' : '') +
       (x.id === 'snod' ? '<div class="msprint"><button type="button" class="btn" id="mpNotice">Print the SNOD / SNOSS form</button><span class="muted">Contract, supplier and end-user details are filled in. The supplier fills in the schedule and the list; three signatures.</span></div>' : '') +
-      (x.id === 'endorse' ? '<div class="msprint"><button type="button" class="btn" id="mpEU">Print memo to end-user</button><button type="button" class="btn" id="mpIC">Print memo to inspection committee</button><span class="muted">Filled from the SNOD / SNOSS step and Settings › Signatories.</span></div>' : '') +
+      (x.id === 'endorse' ? '<div class="msprint"><button type="button" class="btn" id="mpEU">Print memo to end-user</button><button type="button" class="btn" id="mpIC">Print memo to inspection committee</button><span class="muted">Filled from the SNOD / SNOSS step and Master data › Names and signatories.</span></div>' : '') +
       (x.applicable && !x.done && someFilled && missing.length ? '<div class="waitnote">✓ <b>Saved so far.</b> Still open · waiting for: <b>' + esc(missing.map(function (f) { return f.label.replace(/^Date /, '').replace(/ \(.*\)$/, ''); }).slice(0, 2).join(', then ')) + '</b>. Add the rest when it comes in.</div>' : '');
     wire();
   };
@@ -14017,7 +14018,7 @@ function v5Award(d, startTab) {
     if (!x.docNo2) q.push({ series: F.kind, date: V.poPrepared || todayISO() });
     if (!q.length) return; call('peekNumbers', S.token, q).then(function (a) { (a || []).forEach(function (r) { PK[r.series] = r.no; }); paint(); }).catch(function () {}); };
   var srcList = function (rows) { return '<div class="v5sec v5fold" data-fold="1"><i>·</i>Filled in from earlier steps<span>· optional double-check · ' + (fold ? '▾ hide' : '▸ show') + '</span></div>' + (fold ? '<div class="v5src">' +
-    rows.map(function (r) { return '<div class="l">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div>'; }).join('') + '</div><div class="v5h">Wrong detail? Fix it at its source (Supplier Directory, abstract, RFQ or Settings › Signatories).</div>' : ''); };
+    rows.map(function (r) { return '<div class="l">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div>'; }).join('') + '</div><div class="v5h">Wrong detail? Fix it at its source (Supplier Directory, abstract, RFQ or Master data › Names and signatories).</div>' : ''); };
   var prBtns = function (w) { return '<div class="v5btns"><button type="button" class="btn" data-pr="' + w + '">🖨 Print</button><button type="button" class="btn" data-sv="pdf" data-w="' + w + '">⬇ PDF</button><button type="button" class="btn" data-sv="doc" data-w="' + w + '">⬇ Word</button></div><div class="v5h">PDF copies are saved to the PR folder (KAIROS Documents › ' + esc(p.PR_No) + ').</div>'; };
   function noaLeft(F, t) {
     return '<div class="v5sec' + (x.docNo ? ' ok' : '') + '"><i>1</i>Notice of Award<span>· the only thing to enter</span></div><div class="v5g">' +
@@ -14622,7 +14623,7 @@ function k56Fail(d) {
         row('Letter date', !!V.date, '<span class="dtw v48b"><input type="date" data-k="date" id="k56d" value="' + esc(V.date) + '"><button type="button" class="tdy v48tb" data-today="k56d">Today</button></span>') +
         row('Recommendation', true, sel('rec', K56_REC)) +
         row('Reference no.', true, '<div class="vv mono">' + esc(p.PR_No) + '</div>', 'The PR number is the reference.') +
-        row('Signed by', !!sg.name, '<div class="vv">' + esc(sg.name || 'Not set') + ' · ' + esc(sg.title || '') + '</div>', (d.canvass && d.canvass.sbac ? 'SBAC project, so the Head of the SBAC signs.' : 'Not an SBAC project, so the Procurement head signs.') + (sg.name ? '' : ' <span class="k56r">Set the name in Settings › Signatories › RTS letters.</span>')) + '</div>' +
+        row('Signed by', !!sg.name, '<div class="vv">' + esc(sg.name || 'Not set') + ' · ' + esc(sg.title || '') + '</div>', (d.canvass && d.canvass.sbac ? 'SBAC project, so the Head of the SBAC signs.' : 'Not an SBAC project, so the Procurement head signs.') + (sg.name ? '' : ' <span class="k56r">Set the name in Master data › Names and signatories › RTS letters.</span>')) + '</div>' +
         '<div class="v5sec">3 Print or save</div><div class="k56pb"><button type="button" class="btn" data-p="print">🖨 Print</button><button type="button" class="btn" data-p="pdf">⬇ PDF</button><button type="button" class="btn" data-p="doc">⬇ Word</button></div><div class="v5h">PDF copies go to the PR folder (KAIROS Documents › ' + esc(p.PR_No) + ').</div>'
       : '<div class="v5sec">2 Round 2</div><div class="v5g">' + row('RFQ no.', true, '<div class="vv mono">' + esc((d.docs && d.docs.RFQ && d.docs.RFQ.Doc_No) || '') + '</div>', 'Kept for Round 2; the RFQ shows a "Round 2" label at the top.') +
         row('Carried over', true, '<div class="vv">Items, specs, suppliers and notes</div>', 'You only enter the new dates and who gets the RFQ.') + '</div>');
@@ -14913,7 +14914,7 @@ function k59Post(d, tab) {
     if (tab === 'coatx') { var sg = d.coaSig || {};
       h = '<div class="v5sec' + (v.prepared ? ' ok' : '') + '"><i>1</i>Letter</div><div class="v5g">' + row('Date prepared', !!v.prepared, dbox('prepared', v.prepared)) + row('Filled in', true, '<div class="vv">PR, PO/JO no., supplier, amount and title</div>', '<span class="amb">The COA letter template is coming from the Procurement Unit; the layout here is temporary.</span>') + '</div>' +
         '<div class="v5sec"><i>2</i>Print or save</div><div class="k57pb" style="display:flex;gap:6px"><button type="button" class="btn" data-p="print">🖨 Print</button><button type="button" class="btn" data-p="doc">⬇ Word</button><button type="button" class="btn" data-p="pdf">⬇ PDF</button></div>' +
-        '<div class="v5sec' + (v.date ? ' ok' : '') + '"><i>3</i>Signature and release</div><div class="v5g">' + row(sg.name ? 'Signed by ' + esc(String(sg.name).split(' ').slice(0, 2).join(' ')) : 'Date signed', !!v.signed, dbox('signed', v.signed), sg.name ? '' : '<span class="k56r">Set the signatory in Settings › Signatories › COA transmittal.</span>') +
+        '<div class="v5sec' + (v.date ? ' ok' : '') + '"><i>3</i>Signature and release</div><div class="v5g">' + row(sg.name ? 'Signed by ' + esc(String(sg.name).split(' ').slice(0, 2).join(' ')) : 'Date signed', !!v.signed, dbox('signed', v.signed), sg.name ? '' : '<span class="k56r">Set the signatory in Master data › Names and signatories › COA transmittal.</span>') +
         row('Out to COA', !!v.date, dbox('date', v.date), 'You bring it to COA. This date closes the 5-working-day count.') + row('Received by (COA)', !!v.rcvd, txt('rcvd', v.rcvd, 'Name on the receiving copy')) + '</div>';
       PREV = k59Letter(d, v); $('k59ph').textContent = 'COA transmittal letter · A4'; }
     if (tab === 'filecopy') {
@@ -15510,6 +15511,8 @@ function mdForm(kind, row) {
     o = mdSub(edit ? 'Edit signatory' : 'Add signatory', 'Names and signatories', mdRow('Document', true, mdSel('mfO', d.sigReports, r ? r.report : (MD.f.rep || ''), 'Pick the document')) + mdRow('Signs as', true, mdIn('mfL', r && r.label, 'e.g. Signed by')) +
       mdRow('Name', false, mdIn('mfN', r && r.name, 'Type a name… (suggests saved names)')) + mdRow('Title', false, mdIn('mfT', r && r.title)), '<div id="mfPrev"></div>');
     var pv2 = function () { o.querySelector('#mfPrev').innerHTML = '<b>How it prints</b><div class="mdprev" style="text-align:center"><br>__________________________<br><b>' + (esc(mdV(o, 'mfN').toUpperCase()) || '<span class="muted">[NAME]</span>') + '</b><br>' + (esc(mdV(o, 'mfT')) || '<span class="muted">[title]</span>') + '</div>'; };
+    var rf165 = function () { var q = mdV(o, 'mfO') === 'RFQ contacts', t = o.querySelector('#mfT'); t.closest('.mdrow').querySelector('label').textContent = q ? 'Email address' : 'Title'; t.placeholder = q ? 'name@example.com' : ''; o.querySelector('#mfN').placeholder = q ? 'Mr. / Ms. Full Name, as printed' : 'Type a name… (suggests saved names)'; };
+    var pv0 = pv2; pv2 = function () { rf165(); if (mdV(o, 'mfO') !== 'RFQ contacts') return pv0(); var lb = mdV(o, 'mfL'); o.querySelector('#mfPrev').innerHTML = '<b>How it prints</b><div class="mdprev"><b>' + (esc(mdV(o, 'mfN')) || '<span class="muted">[Name]</span>') + '</b><br>' + esc(/buyer|canvasser/i.test(lb) ? 'Buyer / Canvasser Designate' : lb) + '<br>' + (/sbac/i.test(lb) ? '<i>PRO NCR</i>' : '<span style="color:#00f;text-decoration:underline">' + (esc(mdV(o, 'mfT')) || '[email address]') + '</span>') + '</div>'; };
     pv2(); o.querySelector('.mdff').addEventListener('input', pv2); o.querySelector('.mdff').addEventListener('mousedown', function () { setTimeout(pv2, 20); }); mdSmart(o, 'mfN', 'mfT');
     o.querySelector('[data-mdok]').onclick = function () { mdSave(o, 'sig', { report: mdV(o, 'mfO'), label: mdV(o, 'mfL'), name: mdV(o, 'mfN'), title: mdV(o, 'mfT') }, orig, 'Signatory saved'); }; return;
   }
@@ -16217,7 +16220,7 @@ function v90Award(d, startTab) {
     if (!x.docNo2) q.push({ series: F.kind, date: V.poPrepared || todayISO() });
     if (!q.length) return; call('peekNumbers', S.token, q).then(function (a) { (a || []).forEach(function (r) { PK[r.series] = r.no; }); paint(); }).catch(function () {}); };
   var srcList = function (rows) { return '<div class="v5sec v5fold" data-fold="1"><i>·</i>Filled in from earlier steps<span>· optional double-check · ' + (fold ? '▾ hide' : '▸ show') + '</span></div>' + (fold ? '<div class="v5src">' +
-    rows.map(function (r) { return '<div class="l">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div>'; }).join('') + '</div><div class="v5h">Wrong detail? Fix it at its source (Supplier Directory, abstract, RFQ or Settings › Signatories).</div>' : ''); };
+    rows.map(function (r) { return '<div class="l">' + r[0] + '</div><div class="v">' + esc(r[1]) + '</div>'; }).join('') + '</div><div class="v5h">Wrong detail? Fix it at its source (Supplier Directory, abstract, RFQ or Master data › Names and signatories).</div>' : ''); };
   var prBtns = function (w) { return '<div class="v5btns"><button type="button" class="btn" data-pr="' + w + '">🖨 Print</button><button type="button" class="btn" data-sv="pdf" data-w="' + w + '">⬇ PDF</button><button type="button" class="btn" data-sv="doc" data-w="' + w + '">⬇ Word</button></div><div class="v5h">PDF copies are saved to the PR folder (KAIROS Documents › ' + esc(p.PR_No) + ').</div>'; };
   function noaLeft(F, t) {
     return '<div class="v5sec' + (x.docNo ? ' ok' : '') + '"><i>1</i>Notice of Award</div><div class="v5g">' +
@@ -16715,7 +16718,7 @@ function v90Post(d, start) {
       var dl = (Tn && Tn.docs || []).filter(function (x) { return x.on; }).map(function (x) { return x.name; });
       h += '<div class="v5sec' + (v.date ? ' ok' : '') + '"><i>2</i>COA transmittal</div><div class="v5g">' +
         row('Date prepared', !!v.prepared, dbox('prepared', v.prepared)) +
-        row('Signed by', !!v.signed, '<div class="vv">' + esc(sg.name || 'the signatory in Settings › Signatories') + '</div>' + dbox('signed', v.signed), 'Date signed') +
+        row('Signed by', !!v.signed, '<div class="vv">' + esc(sg.name || 'the signatory in Master data › Names and signatories') + '</div>' + dbox('signed', v.signed), 'Date signed') +
         row('Due date', !!c, c ? '<div class="vv"><span class="' + (c.late ? 'v90cap r' : '') + '">' + esc(fmtDate(c.due)) + '</span> <span class="v90cap' + (c.late ? ' r' : '') + '">· 5 working days from receipt (' + esc(fmtDate(c.rc)) + ')' + (c.late ? ' · late' : '') + '</span></div>' : '<div class="vv"><span class="v90cap">Counts from your receipt of the turnover</span></div>') +
         row('Documents on the letter', dl.length > 0, '<div class="vv">' + (dl.length ? dl.map(esc).join(' · ') : '<span class="v90cap">From the turnover checklist</span>') + '</div>') +
         row('The letter', true, btns()) +
@@ -20820,7 +20823,7 @@ var RFQ_REQ164 = { goods: ['Latest Mayor’s Business Permit;', 'PhilGEPS Regist
   lov: ['Mayor’s /Business Permit for CY{y};', 'PhilGEPS Registration Number; and', 'Proof of PhilHealth Contribution (Latest 3 Months).', 'Notarized Secretary’s Certificate', 'Latest Annual Income Tax Return (ITR)', 'Tax Clearance Certificate'] };
 function per164(a, b) { var x = String(a || '').match(/^(\d{4})-(\d{2})-(\d{2})/), y = String(b || '').match(/^(\d{4})-(\d{2})-(\d{2})/); if (!x || !y || a === b) return k60Date(a || b);
   if (x[1] !== y[1]) return k60Date(a) + ' - ' + k60Date(b); if (x[2] !== y[2]) return k60Date(a).replace(/, \d{4}$/, '') + ' - ' + k60Date(b); return k60Date(a).replace(/, \d{4}$/, '') + '-' + Number(y[3]) + ', ' + y[1]; }
-/* names and emails on the RFQ: Settings › Signatories › RFQ contacts */
+/* names and emails on the RFQ: Master data › Names and signatories › RFQ contacts */
 function con164(d) { var m = d.memo || {}, L = m.rfq || [], pos = m.pos || [], by = function (re) { return L.filter(function (x) { return re.test(x.label || ''); }); }, b = by(/buyer|canvasser/i), pu = by(/procurement/i)[0] || {}, sb = by(/sbac|secretariat/i)[0] || {};
   var cs = d.coaSig && d.coaSig.name && /procurement/i.test(d.coaSig.title || '') ? d.coaSig.name : m.from && m.from.name && /procurement/i.test(m.from.title || '') ? m.from.name : '', ps = pos.filter(function (x) { return /sbac|secretariat/i.test((x.label || '') + ' ' + (x.title || '')); })[0] || {};
   return { b1: b[0] || {}, b2: b[1] || {}, pu: { name: pu.name || cs, title: pu.title }, sb: { name: sb.name || ps.name, title: sb.title } }; }
@@ -20845,7 +20848,7 @@ rfqDoc = function (d, f) {
     '<p class="tt">' + (lov ? '<u>' : '') + esc(T.toUpperCase()) + (lov ? '</u>' : '') + '</p>' +
     '<table class="kv">' + [['Approved Budget', '<b>: PhP ' + peso(abc) + '</b>'], ['Purchase Request No/s', '<b>: ' + esc(p.PR_No) + '</b>'], ['Mode of Procurement', '<b>:</b> ' + (lov ? 'Sec. 35.9 | Lease of Real Property and/or Venue' : esc(mode[0]))], ['Period of submission', '<b>: ' + esc(per) + '</b>'], ['Delivery Period', '<b>:</b> ' + esc(f.delivery || 'As scheduled')]].map(function (r) { return '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td></tr>'; }).join('') + '</table>' +
     '<p>Interested bidders/suppliers of known qualifications are hereby invited to submit a price quotation signed by its authorized representative at the address below and/or thru email to the following addresses:</p>' +
-    '<table class="ct"><tr><td rowspan="2" class="c">' + (lov ? '<b>SECRETARIAT FOR THE BIDS &amp; AWARDS<br>COMMITTEE</b><br>Procurement Unit<br>' : '<b class="h">PROCUREMENT UNIT, PRO NCR</b><br>Secretariat for the Bids and Awards Committees (SBAC)<br>') + 'Philippine Health Insurance Corporation<br>' + (lov ? '19' : '9') + '<sup>th</sup> Floor, Procurement Unit<br>Panorama Technocenter Bldg.,<br>1029 EDSA Project 7, Quezon City<br>Telephone: (02) 8355-7140<br>(02) 8441-2579</td>' +
+    '<table class="ct"><tr><td rowspan="2" class="c">' + (lov ? '<b>SECRETARIAT FOR THE BIDS &amp; AWARDS<br>COMMITTEE</b><br>Procurement Unit<br>' : '<b class="h">PROCUREMENT UNIT, PRO NCR</b><br>Secretariat for the Bids and Awards Committees (SBAC)<br>') + 'Philippine Health Insurance Corporation<br>' + '19<sup>th</sup> Floor, Procurement Unit<br>Panorama Technocenter Bldg.,<br>1029 EDSA Project 7, Quezon City<br>Telephone: (02) 8355-7140<br>(02) 8441-2579</td>' +
     '<td>' + who(C.b1, '[Buyer / Canvasser 1]', 'Buyer / Canvasser Designate') + '</td><td>' + who(C.b2, '[Buyer / Canvasser 2]', 'Buyer / Canvasser Designate') + '</td></tr><tr><td>' + who(C.pu, '[Head, Procurement Unit]', 'Head, Procurement Unit') + '</td><td>' + who(C.sb, '[Head, SBAC]', 'Head, SBAC', '<i>PRO NCR</i>') + '</td></tr></table>' +
     '<p>Supplier who will submit a proposal / offer with the <b>lowest calculated quotation</b> shall be selected. A copy of the following documentary requirements as prescribed in the IRR of RA12009 for ' + (lov ? 'NP-Lease of Real Property and/or Venue (Sec. 35.9)' : esc(mode[1])) + ' shall be submitted within three (3) working days upon <b>NOTIFICATION:</b></p>' +
     '<ol class="rl">' + RFQ_REQ164[lov ? 'lov' : 'goods'].map(function (t) { return '<li>' + esc(t.replace('{y}', yr())) + '</li>'; }).join('') + '</ol>' +
@@ -20878,13 +20881,6 @@ rfqDoc = function (d, f) {
   return cover + page1 + A.map(pg164).join('') + annexB; };
 /* the event date of a Lease of Venue: typed once on the RFQ, prints on the cover letter and on the abstract */
 function ev164(V) { return V && V.evfrom ? per164(V.evfrom, V.evto || V.evfrom) : ''; }
-/* Settings › Signatories › RFQ contacts */
-SIGREP.push('RFQ contacts');
-setSig = (function (orig) { return function () { if (S.set.rep !== 'RFQ contacts') return orig.apply(this, arguments);
-  if (!S.set.list) { S.set.list = S.setData.sig.filter(function (x) { return x.report === 'RFQ contacts'; }).sort(function (a, b) { return a.seq - b.seq; }).map(function (x) { return { label: x.label, name: x.name, title: x.title, active: x.active }; });
-    if (!S.set.list.length) S.set.list = ['Buyer / Canvasser 1', 'Buyer / Canvasser 2', 'Head, Procurement Unit', 'Head, SBAC'].map(function (l) { return { label: l, name: '', title: '', active: true }; }); }
-  var h = orig.apply(this, arguments).replace('<span>Title</span>', '<span>Email address</span>').replace(/placeholder="Position"/g, 'placeholder="name@example.com"').replace(/placeholder="FULL NAME"/g, 'placeholder="Mr. / Ms. Full Name"');
-  var t = $('setFoot').querySelector('.muted'); if (t) t.textContent = 'Names and email addresses printed on page 1 of the RFQ and on the Lease of Venue cover letter.'; return h; }; })(setSig);
 </script>
 </body>
 </html>
