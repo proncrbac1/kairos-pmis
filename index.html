@@ -4642,6 +4642,94 @@ function routeReady_(r, stepId, idx) {
 /* post-procurement starts only after the turnover is received (PRs processed before the turnover step existed keep the old way) */
 function turnoverIn_(r) { var j = jturnOf_(r.PR_No); if (j ? !j.receivedAt : String(r.Processed_At || '').slice(0, 10) >= '2026-12-20') throw new Error('Receive the turnover from the processor first.'); }
 var ROUTE_WRITE_ = false;
+/* ---------- Team calendar: saving rules. One sheet of its own (no PR_No column, so it is kept apart from the PRs).
+   The sheet and its column names are made when the admin next opens KAIROS (kfbPrepare_). Rows are never deleted, only marked Removed.
+   Leave keeps the name and the dates only. ---------- */
+TAB.cal = 'Calendar';
+HEAD.cal = ['Id', 'Type', 'Date', 'To', 'Time', 'Title', 'Place', 'Who', 'Pr', 'Agenda', 'Sent_At', 'Present', 'Minutes', 'Actions', 'Done', 'File_Id', 'File_Name', 'By', 'At', 'Removed'];
+function calBoss_(u) { return u.roles.indexOf('Admin') >= 0 || u.roles.indexOf('Supervisor') >= 0; }
+function calNames_() { return rowsRO_(TAB.users).filter(function (x) { return x.Name && isYes_(x.Active === '' || x.Active === undefined ? 'Yes' : x.Active); }).map(function (x) { return String(x.Name); }); }
+function calRows_() { return tab_(TAB.cal) ? rows_(TAB.cal).filter(function (r) { return r.Id && r.Removed !== 'Yes'; }) : []; }
+function calDay_(v) { var m = String(v || '').match(/^\d{4}-\d{2}-\d{2}/); return m ? m[0] : ''; }
+function calData_(u) {
+  var reg = rowsRO_(TAB.reg), prs = [], live = {}, load = {}, auto = [], seen = {}, hol = [];
+  reg.forEach(function (r) {
+    if (!r.PR_No || r.Status === ST.CANC || r.Status === ST.RTSRP || r.Status === ST.RTSEU || r.Status === ST.PETTY || r.Status === ST.PETTYDONE) return;
+    live[r.PR_No] = r;
+    if (r.Status === ST.DONE) return;
+    prs.push({ no: String(r.PR_No), part: String(r.Particulars || ''), office: String(r.Office || ''), eu: String(r.End_User || '') });
+    if (r.Processor && (r.Status === ST.ACK || r.Status === ST.PROC)) load[r.Processor] = (load[r.Processor] || 0) + 1;
+  });
+  var add = function (pr, d, what) { d = calDay_(d); var k = pr + what + d; if (!d || !live[pr] || seen[k]) return; seen[k] = 1; auto.push({ d: d, what: what, pr: pr }); };
+  if (tab_(TAB.ms)) rowsRO_(TAB.ms).forEach(function (m) {
+    var s = m.Step_Id; if (s !== 'rfqs' && s !== 'rfqd' && s !== 'rfql' && s !== 'snod') return;
+    var j = jsonOf_(m.Data);
+    if (s === 'snod') add(m.PR_No, j.intended, /SNOSS/.test(String(j.form || m.Doc_No)) ? 'Service date' : 'Delivery date');
+    else { add(m.PR_No, j.closing || j.to, 'RFQ closing'); if (s === 'rfql') add(m.PR_No, j.evfrom, 'Event date'); }
+  });
+  if (tab_(TAB.app)) rowsRO_(TAB.app).forEach(function (a) { if (String(a.Category) === 'Holiday' && isYes_(a.Active === '' ? 'Yes' : a.Active) && calDay_(a.Name)) hol.push({ d: calDay_(a.Name), title: String(a.Detail || 'Holiday') }); });
+  return { ready: !!tab_(TAB.cal), today: today_(), me: u.name, boss: calBoss_(u), staff: calNames_(), prs: prs, load: load, auto: auto, hol: hol,
+    entries: calRows_().map(function (r) {
+      return { id: r.Id, t: r.Type, d: calDay_(r.Date), to: calDay_(r.To), time: String(r.Time || ''), title: String(r.Title || ''), place: String(r.Place || ''), who: jsonOf_(r.Who).n || [], pr: String(r.Pr || ''),
+        agenda: String(r.Agenda || ''), sent: calDay_(r.Sent_At), present: jsonOf_(r.Present).n || [], minutes: String(r.Minutes || ''), acts: jsonOf_(r.Actions).a || [], done: r.Done === 'Yes',
+        file: String(r.File_Id || ''), fileName: String(r.File_Name || ''), by: String(r.By || '') };
+    }) };
+}
+function getCalendar(token) { return calData_(auth_(token)); }
+function calReady_() { if (!tab_(TAB.cal)) throw new Error('The calendar is not ready yet. Ask the admin to open KAIROS once, then try again.'); }
+function calFind_(id) { var r = calRows_().filter(function (x) { return x.Id === id; })[0]; if (!r) throw new Error('That entry was not found. It may have been removed.'); return r; }
+function calTxt_(v, n) { return String(v == null ? '' : v).trim().slice(0, n); }
+function calDate_(v, what) { v = calTxt_(v, 10); if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(what + ' is not a valid date.'); return v; }
+/* New entry, or a change to the details of a meeting. Staff can add only their own leave and priorities. */
+function saveCalendarEntry(token, rec) {
+  var u = auth_(token); rec = rec || {};
+  return withLock_(function () {
+    calReady_();
+    var t = rec.id ? calFind_(rec.id).Type : String(rec.t);
+    if (['m', 'p', 'l'].indexOf(t) < 0) throw new Error('Choose meeting, priority or leave.');
+    if (rec.id && t !== 'm') throw new Error('Only a meeting can be changed. Remove the entry and add it again.');
+    var staff = calNames_(), who = (Array.isArray(rec.who) ? rec.who : []).map(String).filter(function (n) { return staff.indexOf(n) >= 0; });
+    if (t !== 'm') { who = who.slice(0, 1); if (!who.length) throw new Error('Choose the staff.'); if (!calBoss_(u) && who[0] !== u.name) throw new Error(t === 'l' ? 'You can add only your own leave.' : 'You can set a priority only for yourself.'); }
+    var o = { Date: calDate_(rec.d, t === 'l' ? 'From' : 'Date'), Who: JSON.stringify({ n: who }), To: '', Time: '', Title: '', Place: '', Pr: '', Agenda: '' };
+    if (t === 'l') { o.To = calDate_(rec.to || rec.d, 'To'); if (o.To < o.Date) throw new Error('"To" cannot be before "From".'); if ((new Date(o.To) - new Date(o.Date)) / 864e5 > 366) throw new Error('Leave is limited to one year in one entry.'); }
+    else { o.Title = calTxt_(rec.title, 200); if (!o.Title) throw new Error(t === 'm' ? 'Type the title of the meeting.' : 'Type what needs to be done.'); o.Pr = calTxt_(rec.pr, 20); }
+    if (t === 'm') { o.Time = /^\d{2}:\d{2}$/.test(rec.time) ? rec.time : '09:00'; o.Place = calTxt_(rec.place, 200) || 'To be announced'; o.Agenda = calTxt_(rec.agenda, 2000); }
+    var id = rec.id;
+    if (id) putRow_(TAB.cal, calFind_(id)._row, o);
+    else { id = 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); o.Id = id; o.Type = t; o.By = u.name; o.At = now_(); addRow_(TAB.cal, o); }
+    var x = calData_(u); x.saved = id; return x;
+  });
+}
+/* Everything done to an entry afterwards: notice sent, minutes, action items, priority done, removal. */
+function calendarAct(token, id, op, val) {
+  var u = auth_(token); val = val || {};
+  return withLock_(function () {
+    calReady_();
+    var r = calFind_(id), o = {}, meet = function () { if (r.Type !== 'm') throw new Error('That entry is not a meeting.'); }, acts = jsonOf_(r.Actions).a || [];
+    if (op === 'sent') { meet(); o.Sent_At = calDay_(r.Sent_At) || today_(); }
+    else if (op === 'minutes') { meet(); var staff = calNames_(); o.Present = JSON.stringify({ n: (val.present || []).map(String).filter(function (n) { return staff.indexOf(n) >= 0; }) }); o.Minutes = calTxt_(val.minutes, 20000); }
+    else if (op === 'addAction') { meet(); var w = calTxt_(val.what, 300); if (!w) throw new Error('Type the action item.'); if (acts.length >= 100) throw new Error('Too many action items for one meeting.'); acts.push([w, calTxt_(val.who, 80), calDate_(val.due || r.Date, 'Due date'), false]); o.Actions = JSON.stringify({ a: acts }); }
+    else if (op === 'ticks') { meet(); (val.ticks || []).forEach(function (k) { if (acts[k[0]]) acts[k[0]][3] = !!k[1]; }); o.Actions = JSON.stringify({ a: acts }); }
+    else if (op === 'done') { if (r.Type !== 'p') throw new Error('Only a priority can be ticked done.'); o.Done = val.done ? 'Yes' : 'No'; }
+    else if (op === 'remove') { if (!(calBoss_(u) || r.By === u.name || (r.Type !== 'm' && (jsonOf_(r.Who).n || []).indexOf(u.name) >= 0))) throw new Error('Only the one who added it, the supervisor or the admin can remove this.'); o.Removed = 'Yes'; }
+    else throw new Error('Unknown action.');
+    putRow_(TAB.cal, r._row, o);
+    return calData_(u);
+  });
+}
+/* The signed copy of the minutes. */
+function saveCalendarFile(token, id, name, mime, b64) {
+  var u = auth_(token); b64 = String(b64 || '');
+  if (!/^(application\/pdf|image\/png|image\/jpe?g)$/.test(String(mime))) throw new Error('Upload the signed minutes as a PDF, PNG or JPG file.');
+  if (!b64 || b64.length > 5600000) throw new Error(b64 ? 'The file is over 4 MB. Scan it at a lower resolution.' : 'The file is empty.');
+  return withLock_(function () {
+    calReady_(); var r = calFind_(id); if (r.Type !== 'm') throw new Error('That entry is not a meeting.');
+    var n = calTxt_(name, 120).replace(/[\\/:*?"<>|]+/g, ' ') || 'Signed minutes';
+    var f = DriveApp.getRootFolder().createFolder('Calendar').createFile(Utilities.newBlob(Utilities.base64Decode(b64), String(mime), n));
+    putRow_(TAB.cal, r._row, { File_Id: f.getId(), File_Name: n });
+    return calData_(u);
+  });
+}
 /* ============ v157 (approved 1 Jan 2027): Do later · Not applicable · Go back · Already routed on paper ============
    Nobody can skip routing. The marks of one PR are kept in one PR_Milestones row, Step_Id "flags157":
    { stepId: { s: 'later' | 'na' | 're' (reopened) | 'check' (check again), why, by, at, ... } } */
@@ -5035,7 +5123,7 @@ function kfbStartFresh(token, confirmText) {
 }
 
 
-    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
+    return {saveCancel:saveCancel,isRTS_:isRTS_,statusBase_:statusBase_,doGet:doGet,setup:setup,addMissingCols_:addMissingCols_,newToken_:newToken_,seedFindings_:seedFindings_,seedApp_:seedApp_,seedSig_:seedSig_,writeTab_:writeTab_,syncFromLiveOld_:syncFromLiveOld_,ensureTab_:ensureTab_,rcReset_:rcReset_,dirty_:dirty_,tab_:tab_,sheet_:sheet_,rows_:rows_,rowsRO_:rowsRO_,rows0_:rows0_,headOf_:headOf_,addRow_:addRow_,putRow_:putRow_,now_:now_,today_:today_,isYes_:isYes_,log_:log_,withLock_:withLock_,hashPin_:hashPin_,hashAllPins_:hashAllPins_,abcNum_:abcNum_,ensureUserIds_:ensureUserIds_,login:login,loginNames:loginNames,logout:logout,auth_:auth_,canRoute_:canRoute_,authRoute_:authRoute_,canReceive_:canReceive_,canAssess_:canAssess_,seesAll_:seesAll_,isAdmin_:isAdmin_,canReport_:canReport_,canPost_:canPost_,authPost_:authPost_,pulse:pulse,authProc_:authProc_,lists_:lists_,lists0_:lists0_,modeInfo_:modeInfo_,bootstrap:bootstrap,refresh:refresh,registerView_:registerView_,publicPR_:publicPR_,stats_:stats_,rfqTab_:rfqTab_,ensureCols_:ensureCols_,rfqFormOf_:rfqFormOf_,saveRfqForm:saveRfqForm,rfqForm_:rfqForm_,saveRfqBuilder:saveRfqBuilder,trTab_:trTab_,papersBack_:papersBack_,pickUp_:pickUp_,pickUpPapers:pickUpPapers,trOf_:trOf_,custodyOf_:custodyOf_,setCustody_:setCustody_,msValues_:msValues_,putMsDate_:putMsDate_,handToRP:handToRP,docsOut:docsOut,rpGotPapers:rpGotPapers,rpRelease:rpRelease,rpReleaseMany:rpReleaseMany,relOne_:relOne_,rpReceiveBack:rpReceiveBack,rpReceiveBackMany:rpReceiveBackMany,backOne_:backOne_,backupNow:backupNow,installNightlyBackup:installNightlyBackup,addNote:addNote,getPR:getPR,kfbSteps:kfbSteps,full_:full_,memoNames_:memoNames_,eucOf_:eucOf_,saveEUContacts:saveEUContacts,findPR_:findPR_,checklistFor_:checklistFor_,yyOf_:yyOf_,fmtNo_:fmtNo_,lastSeq_:lastSeq_,peek_:peek_,peekNext:peekNext,takeNumber_:takeNumber_,clean_:clean_,startState_:startState_,newPR_:newPR_,savePR:savePR,updatePR:updatePR,saveChecklist_:saveChecklist_,saveChecklist:saveChecklist,forwardPR:forwardPR,pettyCashReturned:pettyCashReturned,cancelPR:cancelPR,resubmitUnchanged:resubmitUnchanged,resubmitChanged:resubmitChanged,acknowledgeHandover:acknowledgeHandover,submitAssessment:submitAssessment,markSlipPrinted:markSlipPrinted,acknowledgeReturn:acknowledgeReturn,returnToEndUser:returnToEndUser,getPublic:getPublic,euDate_:euDate_,euShort_:euShort_,trackData_:trackData_,escH_:escH_,trackPageOld_:trackPageOld_,templateOf_:templateOf_,docsOf_:docsOf_,pad_:pad_,lastSerSeq_:lastSerSeq_,keyFor_:keyFor_,peekNumbers:peekNumbers,takeSeries_:takeSeries_,okDate_:okDate_,order_:order_,saveSolicitation:saveSolicitation,solic_:solic_,rfqSupOf_:rfqSupOf_,checkRfqSup_:checkRfqSup_,putRfqSup_:putRfqSup_,needsRfqSup_:needsRfqSup_,step1Done_:step1Done_,markRoutingPrinted:markRoutingPrinted,parseFields_:parseFields_,fieldOn_:fieldOn_,msList_:msList_,stepIdMap_:stepIdMap_,stepRows_:stepRows_,stepVersions_:stepVersions_,applyVersion_:applyVersion_,msListFor_:msListFor_,byPr_:byPr_,msRows_:msRows_,jsonOf_:jsonOf_,optional_:optional_,isDone_:isDone_,svpLegacy_:svpLegacy_,v21Legacy_:v21Legacy_,msState_:msState_,refreshNext_:refreshNext_,upgradeV21_:upgradeV21_,suppliers_:suppliers_,listSuppliers:listSuppliers,supUse_:supUse_,supplierDirectory:supplierDirectory,supplierHistory:supplierHistory,saveSupplier:saveSupplier,addSupplierQuick:addSupplierQuick,saveSupplier_:saveSupplier_,putMilestone_:putMilestone_,saveMilestone:saveMilestone,saveSteps:saveSteps,getTransactions:getTransactions,txRows_:txRows_,authAdmin_:authAdmin_,slog_:slog_,getSettings:getSettings,saveAppList:saveAppList,saveSignatories:saveSignatories,saveModeSteps:saveModeSteps,discardModeSteps:discardModeSteps,resetPin:resetPin,saveUserEmail:saveUserEmail,upgradeV23_:upgradeV23_,changeMyPin:changeMyPin,syncNow:syncNow,getDashboard:getDashboard,getDashboard_:getDashboard_,authReport_:authReport_,prFacts_:prFacts_,reportBase_:reportBase_,sigOf_:sigOf_,lastDay_:lastDay_,getReport:getReport,saveProgress:saveProgress,afterMap_:afterMap_,getAfterAward:getAfterAward,saveAfterAward:saveAfterAward,setFund:setFund,rfqStage:rfqStage,peekPhilgeps:peekPhilgeps,techFolder_:techFolder_,uploadTechSpecs:uploadTechSpecs,removeTechSpecs:removeTechSpecs,techBlob_:techBlob_,getTechSpecs:getTechSpecs,rfqPdf_:rfqPdf_,makeRfqPdf:makeRfqPdf,canMailRfq_:canMailRfq_,userRec_:userRec_,rfqMailInfo:rfqMailInfo,saveMyMobile:saveMyMobile,firstEmail_:firstEmail_,sendRfqEmail:sendRfqEmail,prDocFolder_:prDocFolder_,htmlPdf_:htmlPdf_,savePrPdf:savePrPdf,mailOk_:mailOk_,ccList_:ccList_,sendTransmittal:sendTransmittal,rtsSig_:rtsSig_,canvassInfo_:canvassInfo_,r2Redone_:r2Redone_,canvassFail:canvassFail,spafOf_:spafOf_,spafDate_:spafDate_,saveSpafV1_:saveSpafV1_,jturnOf_:jturnOf_,conformedOf_:conformedOf_,putJturn_:putJturn_,turnOver:turnOver,receiveTurnover:receiveTurnover,savePrFile:savePrFile,authDocs_:authDocs_,cachePutBig_:cachePutBig_,cacheGetBig_:cacheGetBig_,pfHol_:pfHol_,pfT_:pfT_,pfYmd_:pfYmd_,pfWork_:pfWork_,pfMin_:pfMin_,pfWd_:pfWd_,pfNowMin_:pfNowMin_,pfMedian_:pfMedian_,pfAvg_:pfAvg_,pfPeriod_:pfPeriod_,pfSeg_:pfSeg_,pfLoad_:pfLoad_,pfJ_:pfJ_,pfConf_:pfConf_,pfFirst_:pfFirst_,pfIsPetty_:pfIsPetty_,pfRp_:pfRp_,pfProc_:pfProc_,pfStat_:pfStat_,pfTone_:pfTone_,pfWeeks_:pfWeeks_,pfAllow_:pfAllow_,pfPeople_:pfPeople_,pfMine_:pfMine_,getPerformance:getPerformance,pfRpPage_:pfRpPage_,pfProcPage_:pfProcPage_,pfPostPage_:pfPostPage_,pfAddWd_:pfAddWd_,pfUnitRows_:pfUnitRows_,pfUnitPage_:pfUnitPage_,pfOff_:pfOff_,pfWherePage_:pfWherePage_,pfNotice_:pfNotice_,pfRtsPage_:pfRtsPage_,recordRtsNotice:recordRtsNotice,qrWhere_:qrWhere_,trackData2_:trackData2_,trackPage_:trackPage_,mdT_:mdT_,mdK_:mdK_,getMaster:getMaster,mdFind_:mdFind_,mdNeed_:mdNeed_,saveMasterRec:saveMasterRec,mdSave_:mdSave_,setMasterActive:setMasterActive,moveCheckItem:moveCheckItem,syncFromLive_:syncFromLive_,masterSync:masterSync,msgTab_:msgTab_,thCan_:thCan_,thPeople_:thPeople_,thMsgs_:thMsgs_,thView_:thView_,getThread:getThread,postMessage:postMessage,thClose_:thClose_,closeRequest:closeRequest,getInbox:getInbox,lbParse_:lbParse_,getLogbook:getLogbook,fixTrDate:fixTrDate,getCalendar:getCalendar,saveCalendarEntry:saveCalendarEntry,calendarAct:calendarAct,saveCalendarFile:saveCalendarFile,setLater:setLater,setNotApplicable:setNotApplicable,goBack:goBack,undoGoBack:undoGoBack,stillCorrect:stillCorrect,routeOnPaper:routeOnPaper,getBell:getBell,bellSeen:bellSeen,legsDone_:legsDone_,rfqFinish:rfqFinish,rpForward:rpForward,spafQuotes_:spafQuotes_,spafNextSup_:spafNextSup_,spafWinner_:spafWinner_,spafRound2_:spafRound2_,spafTrips_:spafTrips_,saveSpaf:saveSpaf,sendRpvEmail:sendRpvEmail,lovRound2:lovRound2,getLetterTpl:getLetterTpl,setLetterTpl:setLetterTpl,kfbSavePrPdf:kfbSavePrPdf,kfbRfqName:kfbRfqName,kfbTechFile:kfbTechFile,kfbTrackHtml_:kfbTrackHtml_,kfbSetBridge_:kfbSetBridge_,kfbLogin:kfbLogin,kfbPinChanged:kfbPinChanged,kfbPrepare_:kfbPrepare_,kfbMob_:kfbMob_,kfbStartFresh:kfbStartFresh};
   })();
 
   /* ---------------- documents <-> sheets ---------------- */
@@ -21440,5 +21528,335 @@ kRecDraw = (function (orig) { return function (view) { var r = orig.apply(this, 
     return r; }; })(v90OpenPv);
 })();
 </script><!--/v169print-->
+<style id="calcss">
+/* Team calendar page */
+#calView.hidden{display:none!important}
+#calView,#calVeil,#calToast{--cm:var(--accent);--cp:var(--warn);--cl:#b79cf0;--cd:#6fc3df;--ch:var(--good);font-size:11px;line-height:1.35;color:var(--ink)}
+html[data-mode=light] #calView,html[data-mode=light] #calVeil,html[data-mode=light] #calToast{--cp:#b26a00;--cl:#6d4bc4;--cd:#0f7894}
+#calView *,#calVeil *{box-sizing:border-box;min-width:0}
+body.v25.calfull #appView .appmain{overflow:hidden}
+body.v25.calfull #appView main{flex:1 1 0!important;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:8px 12px!important}
+body.v25.calfull #appView #calView:not(.hidden){flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:8px;width:100%;margin:0}
+body.calfull #appView .nw-footer{display:none}
+#appView #calView button,#calVeil button{font:inherit;font-size:11px;color:var(--ink);cursor:pointer;margin:0;min-height:0;box-shadow:none;letter-spacing:0;text-transform:none;width:auto}
+#appView #calView .cxb,#calVeil .cxb{height:26px;padding:0 11px;border:1px solid var(--btn-line);border-radius:6px;background:var(--card);white-space:nowrap}
+#appView #calView .cxb.pri,#calVeil .cxb.pri{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+#appView #calView select,#calVeil select,#calVeil input:not([type=checkbox]),#calVeil textarea{font:inherit;font-size:11px;color:var(--ink);height:26px;border:1px solid var(--btn-line);border-radius:6px;background:var(--card);padding:0 6px;width:100%;margin:0;min-height:0}
+#calVeil textarea{height:auto;padding:5px 6px;resize:vertical}
+#calVeil input[type=file]{height:auto!important;padding:3px!important}
+#calVeil input[type=checkbox],#calView input[type=checkbox]{accent-color:var(--accent);margin:0;width:auto}
+#calView .cxbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex:none}
+#appView #calView h1{margin:0;font-size:15px;color:var(--ink)}
+#calView .cxmon{font-size:12px;font-weight:700;min-width:104px;text-align:center}
+#appView #calView .cxbar select{width:auto}
+#calView .sp,#calVeil .sp{flex:1}
+#calView .cxseg{display:flex;border:1px solid var(--btn-line);border-radius:6px;overflow:hidden}
+#appView #calView .cxseg button{height:24px;border:0;border-right:1px solid var(--line);border-radius:0;background:none;padding:0 10px}#appView #calView .cxseg button:last-child{border:0}#appView #calView .cxseg button.on{background:var(--accent);color:var(--on-accent)}
+#calView .cxwrap{flex:1;display:flex;gap:8px;min-height:0}
+#calView .cxpanel{display:flex;flex-direction:column;min-height:0;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#calView .cxmain{flex:1}#calView .cxside{width:280px;flex:none}
+#calView .cxdow{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:10px;color:var(--muted);background:var(--hover)}#calView .cxdow div{padding:5px 6px}
+#calView .cxgrid{flex:1;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);min-height:0}
+#appView #calView .cxday{height:auto;border:0;border-right:1px solid var(--line);border-top:1px solid var(--line);border-radius:0;background:none;text-align:left;padding:3px 4px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:1px;align-items:stretch;font-weight:400}
+#appView #calView .cxday:nth-child(7n){border-right:0}#appView #calView .cxday:hover{background:var(--hover)}
+#calView .cxday .n{font-size:10px;color:var(--muted)}#appView #calView .cxday.out{opacity:.35}#calView .cxday.we .n{color:var(--bad)}
+#calView .cxday.today .n{color:var(--on-accent);background:var(--accent);border-radius:4px;align-self:flex-start;padding:0 4px}
+#appView #calView .cxday.sel{box-shadow:inset 0 0 0 2px var(--accent)}
+#calView .cxev{display:flex;gap:4px;align-items:center;white-space:nowrap}#calView .cxev span{overflow:hidden;text-overflow:ellipsis}
+#calView .cxev i,#calView .cxdot,#calVeil .cxdot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block;background:var(--c)}
+#calView .cxev.done span{text-decoration:line-through;color:var(--muted)}
+#calView .cxmore{color:var(--muted);font-size:10px}
+#calView .cxlist{flex:1;overflow:auto;padding:0 10px 10px;min-height:0}
+#calView h3{margin:10px 0 2px;font-size:10px;font-weight:400;color:var(--muted)}
+#calView .cxrow,#calVeil .cxrow{display:flex;gap:8px;align-items:flex-start;padding:5px 2px;border-bottom:1px solid var(--line);cursor:pointer;margin:0}
+#calView .cxrow:hover{background:var(--hover)}#calView .cxrow .cxdot{margin-top:4px}#calView .cxrow div,#calVeil .cxrow div{flex:1}#calView small,#calVeil .cxrow small{display:block;color:var(--muted);font-size:10px}
+#calView .cxrow.done b,#calVeil .cxrow.done b{text-decoration:line-through;color:var(--muted)}#calView .cxrow b,#calVeil .cxrow b{font-weight:400;overflow-wrap:anywhere}
+#calView .cxtabs,#calVeil .cxtabs{display:flex;border-bottom:1px solid var(--line);padding:0 6px;flex:none;overflow:auto}
+#appView #calView .cxtabs button,#calVeil .cxtabs button{border:0;border-radius:0;background:none;padding:8px 9px;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+#appView #calView .cxtabs button.on,#calVeil .cxtabs button.on{color:var(--ink);border-bottom-color:var(--accent)}
+#calView .cxleg{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--muted);font-size:10px;flex:none}#calView .cxleg span{display:flex;gap:5px;align-items:center}
+#calView .cxwarn{border:1px solid var(--cp);border-radius:6px;padding:6px 8px;margin:8px 0 0}
+#calView .cxhint,#calVeil .cxhint{color:var(--muted);font-size:10px;margin:0 0 8px}
+#calVeil{position:fixed;inset:0;background:var(--veil,rgba(0,0,0,.55));display:flex;align-items:center;justify-content:center;padding:10px;z-index:80}
+#calVeil[hidden]{display:none}
+#calVeil .cxdlg{width:470px;max-width:100%;height:480px;max-height:100%;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+#calVeil .cxdlg.small{height:auto}
+#calVeil .cxdh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;background:var(--hover);font-size:13px;font-weight:700;overflow-wrap:anywhere}
+#calVeil .cxdh button{border:0;background:none;font-size:16px}
+#calVeil .cxdb{flex:1;overflow:auto;padding:8px 12px}
+#calVeil .cxtwo{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
+#calVeil .cxf{display:flex;flex-direction:column;gap:2px;color:var(--muted);font-size:10px;margin:0 0 8px;font-weight:400;text-transform:none;letter-spacing:0}#calVeil .cxtwo .cxf{margin:0}#calVeil .full{grid-column:1/-1}
+#calVeil .cxck{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px;margin-bottom:8px}#calVeil .cxck label{display:flex;gap:6px;align-items:center;min-height:21px;cursor:pointer;margin:0;font-size:11px;font-weight:400;color:var(--ink);text-transform:none;letter-spacing:0}
+#calVeil .cxdf{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 12px;border-top:1px solid var(--line)}
+#calVeil .cxpaper{background:#fff;color:#000;border-radius:4px;padding:16px 20px;font-size:13px;line-height:1.4}#calVeil .cxpaper *{font-family:'EB Garamond',Garamond,Georgia,serif;color:#000}#calVeil .cxpaper p{margin:0 0 8px}
+#calVeil .cxact{display:grid;grid-template-columns:1fr 96px 132px;gap:6px;margin:10px 0 6px}
+#calToast{position:fixed;bottom:64px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--card);padding:7px 12px;border-radius:6px;display:none;width:max-content;max-width:92vw;z-index:95}
+@media(max-width:860px){
+ body.v25.calfull #appView .appmain{overflow:visible}
+ body.v25.calfull #appView main{flex:none!important;overflow:visible;display:block}
+ body.v25.calfull #appView #calView:not(.hidden){flex:none}
+ #calView .cxwrap{flex-direction:column}#calView .cxside{width:auto}#calView .cxmain{flex:none}
+ #calView .cxgrid{grid-auto-rows:46px}#appView #calView .cxday{align-items:center}#calView .cxday .evs{display:flex;flex-wrap:wrap;gap:2px;justify-content:center}#calView .cxev span,#calView .cxmore{display:none}#calView .cxday.today .n{align-self:center}
+ #appView #calView select,#calVeil select,#calVeil input:not([type=checkbox]),#calVeil textarea{font-size:16px!important}
+ #appView #calView select,#calVeil select,#calVeil input:not([type=checkbox]),#appView #calView .cxb,#calVeil .cxb{height:36px}#appView #calView .cxseg button{height:34px}
+ #appView #calView h1{flex-basis:100%}#calVeil .cxdlg{height:100%}#calVeil .cxdlg.small{height:auto}#calVeil .cxtwo,#calVeil .cxact{grid-template-columns:1fr}
+}
+</style>
+<script>
+/* Team calendar page, per the approved mockup (2 Jan 2027): meetings (details, notice, minutes, action items),
+   priorities, leave (name and dates only), PR dates and Master data holidays. Saving rules are on the saving side (getCalendar …). */
+(function () {
+  var D = null, ym = null, sel = '', vw = window.innerWidth < 860 ? 'l' : 'm', stab = 0, flt = '', dirty = false, busyNow = false;
+  var TY = { m: 'Meeting', p: 'Priority', l: 'Leave', d: 'PR deadline', h: 'Holiday' };
+  var view = document.createElement('div'); view.id = 'calView'; view.className = 'view hidden'; $('supView').parentNode.appendChild(view);
+  var veil = document.createElement('div'); veil.id = 'calVeil'; veil.hidden = true; veil.innerHTML = '<div class="cxdlg" role="dialog" aria-modal="true"></div>'; document.body.appendChild(veil);
+  var tst = document.createElement('div'); tst.id = 'calToast'; tst.setAttribute('role', 'status'); document.body.appendChild(tst);
+  var dlg = veil.firstChild;
+  var q = function (s) { return view.querySelector(s); }, qd = function (id) { return dlg.querySelector('#' + id); };
+  var iso = function (y, m, d) { return new Date(Date.UTC(y, m, d)).toISOString().slice(0, 10); };
+  var us = function (v) { return v ? v.slice(5, 7) + '/' + v.slice(8) + '/' + v.slice(0, 4) : ''; };
+  var hm = function (t) { var p = String(t || '09:00').split(':'); return ((+p[0] + 11) % 12 + 1) + ':' + p[1] + (+p[0] < 12 ? ' AM' : ' PM'); };
+  var long = function (v) { return new Date(v + 'T00:00Z').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' }); };
+  var cvar = function (t) { return '--c:var(--c' + t + ')'; };
+  var toast = function (m) { tst.textContent = m; tst.style.display = 'block'; clearTimeout(toast.h); toast.h = setTimeout(function () { tst.style.display = 'none'; }, 3800); };
+  var pr = function (no) { return D.prs.filter(function (p) { return p.no === no; })[0]; };
+
+  /* everything on the calendar: saved entries, PR dates and holidays */
+  function all() {
+    return D.entries.concat(D.auto.map(function (a) { return { t: 'd', d: a.d, pr: a.pr, title: a.what + ' · ' + a.pr, who: [] }; }), D.hol.map(function (h) { return { t: 'h', d: h.d, title: h.title, who: [] }; }));
+  }
+  var label = function (e) { return e.t === 'l' ? e.who[0] + ' on leave' : e.title; };
+  function on(d) {
+    var wd = new Date(d + 'T00:00Z').getUTCDay();
+    return all().filter(function (e) { return (!flt || e.t === flt) && (e.t === 'l' ? d >= e.d && d <= e.to && wd > 0 && wd < 6 : e.d === d); })
+      .sort(function (a, b) { return 'hldmp'.indexOf(a.t) - 'hldmp'.indexOf(b.t) || String(a.time).localeCompare(String(b.time)); });
+  }
+  function sub(e) {
+    if (e.t === 'm') return hm(e.time) + ' · ' + esc(e.place) + (e.sent ? ' · notice sent' : ' · notice not sent');
+    if (e.t === 'p') return esc(e.who.join(', ')) + (e.pr ? ' · ' + esc(e.pr) : '');
+    if (e.t === 'l') return e.to > e.d ? us(e.d) + ' to ' + us(e.to) : 'Whole day';
+    if (e.t === 'd') return (pr(e.pr) ? esc(pr(e.pr).part) + ' · ' : '') + 'from the PR';
+    return 'From Master data';
+  }
+  var ref = function (e) { return e.id ? 'data-i="' + esc(e.id) + '"' : 'data-a="' + e.t + '|' + esc(e.d) + '|' + esc(e.pr || '') + '|' + esc(e.title) + '"'; };
+  var row = function (e, extra) {
+    return '<div class="cxrow' + (e.done ? ' done' : '') + '" ' + ref(e) + ' tabindex="0">' +
+      (e.t === 'p' ? '<input type="checkbox" aria-label="Done" ' + (e.done ? 'checked' : '') + '>' : '<i class="cxdot" style="' + cvar(e.t) + '"></i>') +
+      '<div><b>' + esc(label(e)) + '</b><small>' + (extra || sub(e)) + '</small></div></div>';
+  };
+  function grid() {
+    var y = ym[0], m = ym[1], f = new Date(Date.UTC(y, m, 1)).getUTCDay(), n = new Date(Date.UTC(y, m + 1, 0)).getUTCDate(), cells = Math.ceil((f + n) / 7) * 7, h = '', max = window.innerWidth < 860 ? 4 : 3;
+    for (var i = 0; i < cells; i++) {
+      var d = iso(y, m, 1 - f + i), l = on(d), out = +d.slice(5, 7) - 1 !== m;
+      h += '<button type="button" class="cxday' + (out ? ' out' : '') + (i % 7 === 0 || i % 7 === 6 ? ' we' : '') + (d === D.today ? ' today' : '') + (d === sel ? ' sel' : '') + '" data-d="' + d + '" aria-label="' + long(d) + ', ' + l.length + ' entries"><span class="n">' + +d.slice(8) + '</span><span class="evs">' +
+        l.slice(0, max).map(function (e) { return '<span class="cxev' + (e.done ? ' done' : '') + '" style="' + cvar(e.t) + '"><i></i><span>' + esc(e.t === 'l' ? e.who[0].split(' ')[0] + ' on leave' : e.title) + '</span></span>'; }).join('') +
+        '</span>' + (l.length > max ? '<span class="cxmore">+' + (l.length - max) + ' more</span>' : '') + '</button>';
+    }
+    return '<div class="cxdow">' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (x) { return '<div>' + x + '</div>'; }).join('') + '</div><div class="cxgrid">' + h + '</div>';
+  }
+  function agenda() {
+    var y = ym[0], m = ym[1], h = '', now = D.today.slice(0, 7) === iso(y, m, 1).slice(0, 7);
+    for (var i = 1; i <= new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); i++) { var d = iso(y, m, i), l = on(d); if (l.length && (!now || d >= D.today)) h += '<h3>' + long(d) + '</h3>' + l.map(function (e) { return row(e); }).join(''); }
+    return '<div class="cxlist">' + (h || '<p class="cxhint" style="margin-top:10px">Nothing on the calendar for this month.</p>') + '</div>';
+  }
+  function side() {
+    q('.cxside .cxtabs').innerHTML = ['This day', 'Priorities', 'Action items'].map(function (n, i) { return '<button type="button" class="' + (i === stab ? 'on' : '') + '" data-s="' + i + '">' + n + '</button>'; }).join('');
+    var h = '';
+    if (stab === 0) {
+      var l = on(sel); h = '<h3>' + long(sel) + '</h3>' + (l.map(function (e) { return row(e); }).join('') || '<p class="cxhint">Nothing set for this day.</p>');
+      l.filter(function (e) { return e.t === 'l' && D.load[e.who[0]]; }).forEach(function (e) { var k = D.load[e.who[0]]; h += '<p class="cxwarn">' + esc(e.who[0]) + ' is on leave and holds ' + k + ' ongoing PR' + (k > 1 ? 's' : '') + '.</p>'; });
+    }
+    if (stab === 1) {
+      var t = new Date(D.today + 'T00:00Z'), end = iso(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate() + 13 - t.getUTCDay());
+      var P = D.entries.filter(function (e) { return e.t === 'p' && e.d <= end && (!e.done || e.d >= D.today); }).sort(function (a, b) { return a.d > b.d ? 1 : -1; });
+      h = '<h3>This week and next</h3>' + (P.map(function (e) { return row(e, us(e.d) + ' · ' + sub(e) + (!e.done && e.d < D.today ? ' · <span style="color:var(--bad)">late</span>' : '')); }).join('') || '<p class="cxhint">No priorities set.</p>');
+    }
+    if (stab === 2) {
+      var A = []; D.entries.forEach(function (e) { if (e.t === 'm') e.acts.forEach(function (a) { if (!a[3]) A.push({ e: e, a: a }); }); }); A.sort(function (x, y2) { return x.a[2] > y2.a[2] ? 1 : -1; });
+      h = '<h3>Open, from meeting minutes</h3>' + (A.map(function (x) { return '<div class="cxrow" data-i="' + esc(x.e.id) + '" data-tab="3" tabindex="0"><i class="cxdot" style="' + cvar('p') + '"></i><div><b>' + esc(x.a[0]) + '</b><small>' + esc(x.a[1]) + ' · due ' + us(x.a[2]) + (x.a[2] < D.today ? ' · <span style="color:var(--bad)">late</span>' : '') + ' · ' + esc(x.e.title) + ', ' + us(x.e.d) + '</small></div></div>'; }).join('') || '<p class="cxhint">No open action items.</p>');
+    }
+    q('.cxside .cxlist').innerHTML = h;
+  }
+  function draw() {
+    if (!D || S.view !== 'cal') return;
+    if (!q('.cxbar')) shell();
+    q('.cxmon').textContent = new Date(Date.UTC(ym[0], ym[1], 1)).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    q('[data-vw=m]').className = vw === 'm' ? 'on' : ''; q('[data-vw=l]').className = vw === 'l' ? 'on' : '';
+    q('.cxmain').innerHTML = vw === 'm' ? grid() : agenda(); side();
+  }
+  function shell() {
+    view.innerHTML = '<div class="cxbar"><h1>Calendar</h1><button type="button" class="cxb" data-go="-1" aria-label="Previous month">‹</button><span class="cxmon"></span><button type="button" class="cxb" data-go="1" aria-label="Next month">›</button><button type="button" class="cxb" data-go="0">Today</button>' +
+      '<div class="cxseg"><button type="button" data-vw="m">Month</button><button type="button" data-vw="l">List</button></div><span class="sp"></span>' +
+      '<select aria-label="Show"><option value="">Show: Everything</option><option value="m">Meetings</option><option value="p">Priorities</option><option value="l">Leave</option><option value="d">PR deadlines</option><option value="h">Holidays</option></select>' +
+      '<button type="button" class="cxb pri" data-add>+ Add</button></div>' +
+      '<div class="cxwrap"><section class="cxpanel cxmain"></section><section class="cxpanel cxside"><div class="cxtabs"></div><div class="cxlist"></div></section></div>' +
+      '<div class="cxleg">' + Object.keys(TY).map(function (k) { return '<span><i class="cxdot" style="' + cvar(k) + '"></i>' + TY[k] + '</span>'; }).join('') + '</div>';
+    view.querySelector('select').value = flt;
+  }
+  function load() {
+    if (!D) view.innerHTML = '<p class="cxhint">Loading…</p>';
+    call('getCalendar', S.token).then(function (x) { got(x); }).catch(function (e) { if (S.view === 'cal') { view.innerHTML = '<p class="cxhint">' + esc(e.message) + '</p>'; D = null; } });
+  }
+  function got(x) {
+    D = x; if (!sel) sel = D.today; if (!ym) ym = [+D.today.slice(0, 4), +D.today.slice(5, 7) - 1]; draw();
+    if (!D.ready) toast('The calendar is not ready yet. Ask the admin to open KAIROS once.');
+  }
+  /* one save at a time; on success the fresh calendar comes back */
+  function send(args, msg, then) {
+    if (busyNow) return; busyNow = true; dlg.setAttribute('aria-busy', 'true');
+    call.apply(null, args).then(function (x) { busyNow = false; dlg.removeAttribute('aria-busy'); D = x; draw(); if (then) then(x); if (msg) toast(msg); })
+      .catch(function (e) { busyNow = false; dlg.removeAttribute('aria-busy'); draw(); toast(e.message); });
+  }
+
+  /* ---------- windows ---------- */
+  function shut(force) {
+    if (dirty && force !== true && !qd('cxdiscard')) { dlg.querySelector('.cxdf').insertAdjacentHTML('afterbegin', '<span id="cxdiscard" style="color:var(--bad)">Not saved. Press × again to discard.</span>'); return; }
+    veil.hidden = true; dirty = false; draw();
+  }
+  function open(title, body, foot, small) {
+    dirty = false; dlg.className = 'cxdlg' + (small ? ' small' : '');
+    dlg.innerHTML = '<div class="cxdh"><span>' + title + '</span><button type="button" data-x aria-label="Close">×</button></div>' + body + '<div class="cxdf">' + foot + '</div>';
+    veil.hidden = false; dlg.querySelector('[data-x]').onclick = function () { shut(); };
+    var no = qd('cxno'); if (no) no.onclick = function () { shut(); };
+  }
+  var f = function (l, c, cls) { return '<label class="cxf ' + (cls || '') + '">' + l + c + '</label>'; };
+  var prSel = function (v) {
+    var L = D.prs.slice().sort(function (a, b) { return a.no < b.no ? 1 : -1; }); if (v && !pr(v)) L.unshift({ no: v, part: '' });
+    return '<select id="cxpr"><option value="">None</option>' + L.map(function (p) { return '<option value="' + esc(p.no) + '"' + (p.no === v ? ' selected' : '') + '>' + esc(p.no + ' · ' + String(p.part).slice(0, 60)) + '</option>'; }).join('') + '</select>';
+  };
+  var ticks = function (cls, list, chosen) { return '<div class="cxck">' + list.map(function (s) { return '<label><input type="checkbox" class="' + cls + '" value="' + esc(s) + '"' + (chosen.indexOf(s) >= 0 ? ' checked' : '') + '>' + esc(s) + '</label>'; }).join('') + '</div>'; };
+  var checked = function (cls) { return [].map.call(dlg.querySelectorAll('.' + cls + ':checked'), function (x) { return x.value; }); };
+  var meetFields = function (e) {
+    return '<div class="cxtwo">' + f('Title', '<input id="cxt" maxlength="200" value="' + esc(e.title || '') + '" placeholder="e.g. Weekly unit meeting">', 'full') + f('Date', '<input type="date" id="cxd" value="' + e.d + '">') + f('Time', '<input type="time" id="cxti" value="' + esc(e.time || '09:00') + '">') +
+      f('Place or link', '<input id="cxp" maxlength="200" value="' + esc(e.place || '') + '">') + f('Related PR (optional)', prSel(e.pr)) + f('Agenda', '<textarea id="cxa" rows="2">' + esc(e.agenda || '') + '</textarea>', 'full') + '</div><p class="cxhint">Who will attend</p>' + ticks('cxw', D.staff, e.who);
+  };
+  var meetRec = function () { return { t: 'm', title: qd('cxt').value.trim(), d: qd('cxd').value, time: qd('cxti').value, place: qd('cxp').value, pr: qd('cxpr').value, agenda: qd('cxa').value, who: checked('cxw') }; };
+  function add(k) {
+    if (!D) return;
+    if (!D.ready) { toast('The calendar is not ready yet. Ask the admin to open KAIROS once.'); return; }
+    var who = D.boss ? D.staff : [D.me], opts = who.map(function (s) { return '<option' + (s === D.me ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join(''), b = '';
+    var head = '<div class="cxtabs">' + [['m', 'Meeting'], ['p', 'Priority'], ['l', 'Leave']].map(function (a) { return '<button type="button" class="' + (a[0] === k ? 'on' : '') + '" data-k="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>';
+    if (k === 'm') b = meetFields({ d: sel, who: D.staff });
+    if (k === 'p') b = '<div class="cxtwo">' + f('What needs to be done', '<input id="cxt" maxlength="200">', 'full') + f('Target date', '<input type="date" id="cxd" value="' + sel + '">') + f('Assigned to', '<select id="cxw1">' + opts + '</select>') + f('Related PR (optional)', prSel(''), 'full') + '</div>';
+    if (k === 'l') b = '<div class="cxtwo">' + f('Staff', '<select id="cxw1">' + opts + '</select>', 'full') + f('From', '<input type="date" id="cxd" value="' + sel + '">') + f('To', '<input type="date" id="cxto" value="' + sel + '">') + '</div><p class="cxhint">Only the dates are kept. The kind of leave and the reason are not asked, so nobody sees them here.' + (D.boss ? '' : ' Staff can add only their own leave.') + '</p>';
+    open('Add to calendar', head + '<div class="cxdb">' + b + '</div>', '<span class="sp"></span><button type="button" class="cxb" id="cxno">Cancel</button><button type="button" class="cxb pri" id="cxok">Save</button>');
+    [].forEach.call(dlg.querySelectorAll('[data-k]'), function (x) { x.onclick = function () { add(x.dataset.k); }; });
+    dlg.querySelector('.cxdb').oninput = function () { dirty = true; };
+    qd('cxok').onclick = function () {
+      var d = qd('cxd').value, miss = [], rec;
+      if (k !== 'l' && !qd('cxt').value.trim()) miss.push(k === 'm' ? 'Title' : 'What needs to be done');
+      if (!d) miss.push(k === 'l' ? 'From' : 'Date');
+      if (k === 'l' && qd('cxto').value < d) miss.push('To (cannot be before From)');
+      if (miss.length) { toast('Still missing: ' + miss.join(', ')); return; }
+      if (k === 'm') rec = meetRec();
+      if (k === 'p') rec = { t: 'p', d: d, title: qd('cxt').value.trim(), who: [qd('cxw1').value], pr: qd('cxpr').value };
+      if (k === 'l') rec = { t: 'l', d: d, to: qd('cxto').value, who: [qd('cxw1').value] };
+      send(['saveCalendarEntry', S.token, rec], 'Saved to the calendar.', function () { sel = d; ym = [+d.slice(0, 4), +d.slice(5, 7) - 1]; stab = 0; dirty = false; veil.hidden = true; draw(); });
+    };
+  }
+
+  /* the papers of a meeting: one A4 page each, Garamond */
+  var P = function (h) { return '<div class="mm-paper" style="font-family:\'EB Garamond\',Garamond,Georgia,serif;font-size:12pt;line-height:1.4;color:#000;background:#fff">' + h + '</div>'; };
+  var pp = function (h, st) { return '<p style="margin:0 0 8pt;' + (st || '') + '">' + h + '</p>'; };
+  var headOf = function (e, t) { return pp('<b>PRO NCR</b><br>Procurement Unit', 'text-align:center') + pp('<b>' + t + '</b>', 'text-align:center') + pp('Date: ' + long(e.d) + ', ' + e.d.slice(0, 4) + '<br>Time: ' + hm(e.time) + '<br>Place: ' + esc(e.place)); };
+  var lines = function (s) { return esc(s).replace(/\n/g, '<br>'); };
+  var notice = function (e) { return headOf(e, 'NOTICE OF MEETING') + pp('To: ' + esc(e.who.join(', '))) + pp('Agenda: ' + lines(e.agenda || 'To be announced')) + pp('Please be present and on time.') + pp('______________________<br>Prepared by', 'margin-top:22pt'); };
+  var minutesPaper = function (e) {
+    return headOf(e, 'MINUTES OF THE MEETING') + pp('<b>' + esc(e.title) + '</b>') + pp('Present: ' + esc(e.present.join(', ') || '')) + pp('Agenda: ' + lines(e.agenda || '')) + pp(lines(e.minutes || '')) +
+      (e.acts.length ? '<table style="width:100%;border-collapse:collapse;margin:0 0 8pt"><tr>' + ['Action item', 'Who', 'Due'].map(function (h) { return '<th style="border:1px solid #000;padding:3pt 5pt;text-align:left">' + h + '</th>'; }).join('') + '</tr>' + e.acts.map(function (a) { return '<tr>' + [a[0], a[1], us(a[2])].map(function (v) { return '<td style="border:1px solid #000;padding:3pt 5pt;vertical-align:top">' + esc(v) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>' : '') +
+      '<table style="width:100%;margin-top:28pt"><tr><td>______________________<br>Prepared by</td><td>______________________<br>Noted by</td></tr></table>';
+  };
+  var find = function (id) { return D.entries.filter(function (x) { return x.id === id; })[0]; };
+  function meeting(id, tab) {
+    var e = find(id); if (!e) { veil.hidden = true; draw(); return; }
+    var b = '', foot = '<span class="sp"></span>', can = D.boss || e.by === D.me;
+    if (tab === 0) { b = meetFields(e); foot = (can ? '<button type="button" class="cxb" id="cxrm">Remove</button>' : '') + '<span class="sp"></span><button type="button" class="cxb pri" id="cxok">Save</button>'; }
+    if (tab === 1) { b = '<div class="cxpaper">' + notice(e) + '</div><p class="cxhint" style="margin-top:8px">' + (e.sent ? 'Marked as sent on ' + us(e.sent) + '.' : 'Print it or save it as PDF, send it your usual way, then press Mark as sent.') + '</p>'; foot = '<button type="button" class="cxb" id="cxpdf">Print / PDF</button><button type="button" class="cxb" id="cxdoc">Word</button><span class="sp"></span><button type="button" class="cxb pri" id="cxok">' + (e.sent ? 'Sent ✓' : 'Mark as sent') + '</button>'; }
+    if (tab === 2) {
+      var pool = e.who.concat(e.present.filter(function (s) { return e.who.indexOf(s) < 0; }));
+      b = '<p class="cxhint">Who was present</p>' + ticks('cxpz', pool, e.present) + f('Minutes (what was discussed and agreed)', '<textarea id="cxm" rows="7">' + esc(e.minutes) + '</textarea>') + f('Signed copy (optional)', '<input type="file" id="cxfile" accept="application/pdf,image/png,image/jpeg">') + (e.file ? '<p class="cxhint"><a href="#kfbfile=' + esc(e.file) + '">View the signed copy: ' + esc(e.fileName) + '</a></p>' : '');
+      foot = '<button type="button" class="cxb" id="cxpdf">Print / PDF</button><button type="button" class="cxb" id="cxdoc">Word</button><span class="sp"></span><button type="button" class="cxb pri" id="cxok">Save</button>';
+    }
+    if (tab === 3) {
+      b = '<p class="cxhint">Each item stays in the Action items list until it is ticked done.</p>' + e.acts.map(function (a, i) { return '<label class="cxrow' + (a[3] ? ' done' : '') + '"><input type="checkbox" class="cxx" data-n="' + i + '"' + (a[3] ? ' checked' : '') + '><div><b>' + esc(a[0]) + '</b><small>' + esc(a[1]) + ' · due ' + us(a[2]) + '</small></div></label>'; }).join('') +
+        '<div class="cxact"><input id="cxaw" maxlength="300" placeholder="New action item" aria-label="New action item"><select id="cxan" aria-label="Who">' + D.staff.map(function (s) { return '<option>' + esc(s) + '</option>'; }).join('') + '</select><input type="date" id="cxad" value="' + e.d + '" aria-label="Due date"></div><button type="button" class="cxb" id="cxadd">+ Add item</button>';
+      foot += '<button type="button" class="cxb pri" id="cxok">Save</button>';
+    }
+    open(esc(e.title) + ' · ' + us(e.d), '<div class="cxtabs">' + ['1 Details', '2 Notice', '3 Minutes', '4 Action items'].map(function (n, i) { return '<button type="button" class="' + (i === tab ? 'on' : '') + '" data-n2="' + i + '">' + n + '</button>'; }).join('') + '</div><div class="cxdb">' + b + '</div>', foot);
+    [].forEach.call(dlg.querySelectorAll('[data-n2]'), function (x) { x.onclick = function () { if (dirty) { toast('Save first, or close with × to discard.'); return; } meeting(id, +x.dataset.n2); }; });
+    dlg.querySelector('.cxdb').oninput = function (ev) { if (ev.target.id !== 'cxfile') dirty = true; };
+    var again = function () { dirty = false; meeting(id, tab); };
+    var paper = function () { return P(tab === 1 ? notice(e) : minutesPaper(e)); }, name = (tab === 1 ? 'Notice of meeting ' : 'Minutes ') + e.d;
+    if (qd('cxpdf')) { qd('cxpdf').onclick = function () { if (dirty) { toast('Save first, then print.'); return; } printSlip(paper()); }; qd('cxdoc').onclick = function () { if (dirty) { toast('Save first, then download.'); return; } v5Doc(paper(), name); }; }
+    if (qd('cxrm')) qd('cxrm').onclick = function () { var r = this; if (!r.dataset.sure) { r.dataset.sure = '1'; r.textContent = 'Press again to remove'; return; } send(['calendarAct', S.token, id, 'remove'], 'Removed from the calendar.', function () { shut(true); }); };
+    if (qd('cxadd')) qd('cxadd').onclick = function () { if (!qd('cxaw').value.trim()) { toast('Still missing: the action item.'); return; } send(['calendarAct', S.token, id, 'addAction', { what: qd('cxaw').value, who: qd('cxan').value, due: qd('cxad').value }], '', again); };
+    if (qd('cxfile')) qd('cxfile').onchange = function () {
+      var file = this.files[0]; if (!file) return; if (file.size > 4e6) { toast('The file is over 4 MB. Scan it at a lower resolution.'); this.value = ''; return; }
+      var rd = new FileReader(); rd.onload = function () {
+        var keep = { present: checked('cxpz'), minutes: qd('cxm').value };
+        send(['saveCalendarFile', S.token, id, file.name, file.type, String(rd.result).split(',')[1]], 'Signed copy saved.', function () { var was = dirty; meeting(id, 2); if (was) { qd('cxm').value = keep.minutes; [].forEach.call(dlg.querySelectorAll('.cxpz'), function (x) { x.checked = keep.present.indexOf(x.value) >= 0; }); dirty = true; } });
+      }; rd.readAsDataURL(file);
+    };
+    qd('cxok').onclick = function () {
+      if (tab === 0) { var rec = meetRec(); if (!rec.title || !rec.d) { toast('Still missing: title or date.'); return; } rec.id = id; send(['saveCalendarEntry', S.token, rec], 'Saved.', function () { sel = rec.d; ym = [+rec.d.slice(0, 4), +rec.d.slice(5, 7) - 1]; draw(); again(); }); }
+      if (tab === 1) { if (!e.sent) send(['calendarAct', S.token, id, 'sent'], 'Marked as sent.', again); }
+      if (tab === 2) send(['calendarAct', S.token, id, 'minutes', { present: checked('cxpz'), minutes: qd('cxm').value }], 'Saved.', again);
+      if (tab === 3) send(['calendarAct', S.token, id, 'ticks', { ticks: [].map.call(dlg.querySelectorAll('.cxx'), function (x) { return [+x.dataset.n, x.checked]; }) }], 'Saved.', again);
+    };
+  }
+  function item(id, tab) {
+    var e = find(id); if (!e) return;
+    if (e.t === 'm') return meeting(id, tab != null ? tab : e.d < D.today ? 2 : e.sent ? 0 : 1);
+    var mine = D.boss || e.by === D.me || e.who.indexOf(D.me) >= 0;
+    open(TY[e.t], '<div class="cxdb"><b>' + esc(label(e)) + '</b><p class="cxhint" style="margin-top:6px">' + (e.t === 'l' ? sub(e) : long(e.d) + ' · ' + sub(e)) + '</p></div>', (mine ? '<button type="button" class="cxb" id="cxrm">Remove</button>' : '') + '<span class="sp"></span><button type="button" class="cxb pri" id="cxno">Close</button>', true);
+    if (qd('cxrm')) qd('cxrm').onclick = function () { send(['calendarAct', S.token, id, 'remove'], 'Removed from the calendar.', function () { shut(true); }); };
+  }
+  function auto(key) {
+    var k = key.split('|'), t = k[0], d = k[1], no = k[2], title = k.slice(3).join('|'), p = pr(no);
+    var b = '<b>' + esc(title) + '</b><p class="cxhint" style="margin-top:6px">' + (t === 'd' ? (p ? esc(p.part) + '<br>' + esc([p.office, p.eu].filter(Boolean).join(' · ')) + '<br>' : '') + long(d) + '</p><p class="cxhint">This comes from the PR. Change the date there and the calendar follows.</p>' : long(d) + '. Holidays are kept in Master data.</p>');
+    open(TY[t], '<div class="cxdb">' + b + '</div>', '<span class="sp"></span><button type="button" class="cxb" id="cxno">Close</button>' + (t === 'd' ? '<button type="button" class="cxb pri" id="cxgo">Open PR</button>' : ''), true);
+    if (qd('cxgo')) qd('cxgo').onclick = function () { veil.hidden = true; openPr(no); };
+  }
+  /* opens the PR the same way My Work does, on the page this person has */
+  function openPr(no) { var U = S.user || {}; if (U.canAssess || U.seesAll) { S.kOpenNext = 1; setView('assess'); S.kOpenNext = 0; kOpenRec(no); } else kwOpen({ go: U.canReceive ? 'num' : 'post', r: { PR_No: no } }); }
+  view.addEventListener('click', function (ev) {
+    var t = ev.target, b = t.closest('button'), day = t.closest('.cxday'), r = t.closest('.cxrow');
+    if (day) { sel = day.dataset.d; stab = 0; draw(); return; }
+    if (b && b.dataset.go != null) { var n = +b.dataset.go; if (!n) { ym = [+D.today.slice(0, 4), +D.today.slice(5, 7) - 1]; sel = D.today; stab = 0; } else { var x = new Date(Date.UTC(ym[0], ym[1] + n, 1)); ym = [x.getUTCFullYear(), x.getUTCMonth()]; } draw(); return; }
+    if (b && b.dataset.vw) { vw = b.dataset.vw; draw(); return; }
+    if (b && b.dataset.s != null) { stab = +b.dataset.s; side(); return; }
+    if (b && b.hasAttribute('data-add')) { add('m'); return; }
+    if (r) {
+      if (t.type === 'checkbox') { send(['calendarAct', S.token, r.dataset.i, 'done', { done: t.checked }], ''); return; }
+      if (r.dataset.i) item(r.dataset.i, r.dataset.tab != null ? +r.dataset.tab : null); else auto(r.dataset.a);
+    }
+  });
+  view.addEventListener('dblclick', function (ev) { if (ev.target.closest('.cxday')) add('m'); });
+  view.addEventListener('change', function (ev) { if (ev.target.tagName === 'SELECT') { flt = ev.target.value; draw(); } });
+  view.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && ev.target.classList.contains('cxrow')) ev.target.click(); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && !veil.hidden) shut(); });
+
+  /* ---------- the menu and the page switch ---------- */
+  function menu() {
+    var nav = $('tnav'); if (!nav || !S.user) return;
+    var b = nav.querySelector('button[data-v="cal"]'), dash = nav.querySelector('button[data-v="dash"]') || ($('kMoreMenu') && $('kMoreMenu').querySelector('[data-v="dash"]'));
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'ktab'; b.dataset.v = 'cal'; b.title = 'Calendar';
+      b.innerHTML = '<svg class="lki" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span class="lbl">Calendar</span>';
+    }
+    if (dash && dash.parentNode === nav) { if (dash.nextSibling !== b) nav.insertBefore(b, dash.nextSibling); } else if (!b.parentNode) nav.appendChild(b);
+    if (S.view === 'cal') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+  markTabs = (function (orig) { return function () { var r = orig.apply(this, arguments);
+    view.classList.toggle('hidden', S.view !== 'cal'); document.body.classList.toggle('calfull', S.view === 'cal'); if (S.view !== 'cal') { veil.hidden = true; dirty = false; } menu(); return r; }; })(markTabs);
+  setView = (function (orig) { return function (v) {
+    var was = S.view, r = orig.apply(this, arguments);
+    if (v === 'cal' && S.view === 'cal') { if (was !== 'cal') { D = null; view.innerHTML = ''; } load(); }
+    return r; }; })(setView);
+  start = (function (orig) { return function () { D = null; sel = ''; ym = null; return orig.apply(this, arguments).then(function (x) { try { menu(); setTimeout(menu, 400); if (S.view === 'cal') load(); } catch (e) { console.warn('calendar menu', e); } return x; }); }; })(start);
+  var remote = window.kfbRemoteChange;
+  window.kfbRemoteChange = function () { if (remote) remote.apply(this, arguments); if (S.view === 'cal' && veil.hidden && S.token) load(); };
+})();
+</script><!--/calendar-->
 </body>
 </html>
