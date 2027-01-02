@@ -2870,7 +2870,7 @@ function getDashboard(token) {   // v61: shared per change for 10 minutes
 /* v168: what the Supervisor and Admin see at a glance. Read only. */
 function glance168_(reg, by, rows) {
   var byNo = {}; reg.forEach(function (r) { byNo[r.PR_No] = r; });
-  var log = [], last = {}, moved = {}, prLog = {}, day = String(today_()).slice(0, 10), t = Date.parse(day);
+  var main = postWho_(), log = [], last = {}, moved = {}, prLog = {}, day = String(today_()).slice(0, 10), t = Date.parse(day);
   var from = new Date(t - 7 * 864e5).toISOString().slice(0, 10), mon = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
   rows_(TAB.log).forEach(function (e) {
     var x = { at: String(e.At || ''), by: String(e.By || ''), ev: String(e.Event || ''), pr: String(e.PR_No || '') };
@@ -2881,7 +2881,7 @@ function glance168_(reg, by, rows) {
   });
   rows.forEach(function (o) {
     var r = byNo[o.no] || {}, m = by[o.no] || {};
-    o.cu = r.Custody || ''; o.mv = moved[o.no] || ''; o.ev = Object.keys(m).map(function (k) { return String(jsonOf_(m[k].Data).evfrom || '').slice(0, 10); }).filter(Boolean).sort().pop() || '';
+    o.pw = postOwner_(m, main); o.tu = turnAt_(r, m); o.cu = r.Custody || ''; o.mv = moved[o.no] || ''; o.ev = Object.keys(m).map(function (k) { return String(jsonOf_(m[k].Data).evfrom || '').slice(0, 10); }).filter(Boolean).sort().pop() || '';
   });
   var staff = rows_(TAB.users).filter(function (u) { return String(u.Active).toLowerCase() !== 'no' && u.Active !== false; })
     .map(function (u) { return { name: String(u.Name || ''), roles: String(u.Roles || '').split(/\s*,\s*/) }; });
@@ -2899,11 +2899,12 @@ function glance168_(reg, by, rows) {
       var who = String((first && first.by) || m.By || '');
       if (!lane) { lane = {}; try { msListFor_(r).forEach(function (x) { lane[x.id] = x.lane; }); } catch (e) {} }
       if (lane[id] !== 'post' && !isProc[who] && r.Processor) who = String(r.Processor);   // the RP only stamped the papers back: the step is the processor's
+      if (id === 'jturn' && r.Processor) who = String(r.Processor); else if (lane[id] === 'post') who = postOwner_(by[no], main) || who;   // whoever stamped it
       if (who) done[no + '|' + id] = who;
     });
   });
   var count = {}; Object.keys(done).forEach(function (k) { count[done[k]] = (count[done[k]] || 0) + 1; });
-  return { log: log, last: last, staff: staff, done: count };
+  return { log: log, last: last, staff: staff, done: count, post: main };
 }
 function getDashboard_(token) {
   var me168 = auth_(token);
@@ -3485,6 +3486,12 @@ function postWho_() {
   var M = P.filter(function (x) { return !['RP', 'Processor', 'Supervisor', 'Admin'].some(function (k) { return x.r.indexOf(k) >= 0; }); });
   return (M.length ? M : P).map(function (x) { return x.n; });
 }
+/* whose post-procurement work a PR is ('' = not received yet). m = its milestone rows by id. Who pressed Receive holds it; when that was
+   someone with another main job and a post-procurement person then worked on it, it is theirs. */
+function postOwner_(m, main) { var j = m && m.jturn ? jsonOf_(m.jturn.Data) : {}, by = j.receivedAt ? String(j.receivedBy || '') : ''; if (!by || main.indexOf(by) >= 0) return by;
+  return ['impl', 'coatx', 'filecopy'].map(function (k) { return m[k] ? String(m[k].By || '') : ''; }).filter(function (n) { return main.indexOf(n) >= 0; })[0] || by; }
+/* where the turnover is: 'n' not handed over yet, 'h' handed over, 'r' received, '' = an older PR without one */
+function turnAt_(r, m) { var j = m && m.jturn ? jsonOf_(m.jturn.Data) : null; return j && j.receivedAt ? 'r' : j && j.handedAt ? 'h' : String(r.Processed_At || '').slice(0, 10) >= '2026-12-20' ? 'n' : ''; }
 /* the name is read fresh while the turnover waits, so one saved earlier under another name shows the right person */
 function jturnOf_(prNo) { var m = msRows_(prNo).jturn, d = m ? jsonOf_(m.Data) : null; if (d && d.handedAt) d.to = d.receivedAt ? d.receivedBy || d.to : postWho_().join(' or ') || 'Post-procurement'; return d; }
 function conformedOf_(prNo) { var rows = msRows_(prNo), c = '';
@@ -3713,6 +3720,8 @@ function pfWeeks_(segs, segList) {
   }
   return out;
 }
+/* post-procurement staff to measure: main job first, then anyone else who really holds such a PR */
+function pfPosters_(L) { var main = postWho_(), out = main.slice(), all = pfPeople_(L, 'Post-procurement'); L.reg.forEach(function (r) { var o = postOwner_(L.ms[r.PR_No], main); if (o && out.indexOf(o) < 0 && all.indexOf(o) >= 0) out.push(o); }); return out; }
 function pfAllow_(u, who, role) {
   if (seesAll_(u.roles)) return who || '';
   if (u.roles.indexOf(role) < 0) throw new Error('This page is for the ' + (role === 'RP' ? 'receiving personnel' : role === 'Processor' ? 'processors' : 'post-procurement processor') + ', the Supervisor and the Admin.');
@@ -3734,7 +3743,7 @@ function pfFacts_(L, only) {
   var add = function (pr, who, wd) { if (!who) return; var o = own[pr] = own[pr] || {}; o[who] = (o[who] || 0) + wd; };
   pfRp_(L).forEach(function (s) { if (s.v != null) add(s.pr, String(s.by || ''), s.v / PF_DAY); });
   pfProc_(L).forEach(function (s) { if (s.v != null && s.seg !== 'p6') add(s.pr, String(s.by || ''), s.v / PF_DAY); });
-  var posters = pfPeople_(L, 'Post-procurement'), out = [];
+  var posters = postWho_(), out = [];
   L.reg.forEach(function (r) {
     if ((r.Route && r.Route !== 'Unit') || r.Superseded_By) return;
     if (only && String(r.Processor || '').toLowerCase() !== only.toLowerCase()) return;
@@ -3752,7 +3761,8 @@ function pfFacts_(L, only) {
     f.cf = tpl === 'dbm' ? '' : day(pfConf_(L, r.PR_No));
     var jt = pfJ_(L, r.PR_No, 'jturn'), o = own[r.PR_No] || {};
     Object.keys(o).forEach(function (k) { if (only && k.toLowerCase() !== only.toLowerCase()) return; f.own[k] = Math.round(o[k] * 100) / 100; });
-    if (jt.receivedAt && f.st.impl) { var pw = pfWd_(String(jt.receivedAt).slice(0, 10), f.st.impl); posters.forEach(function (p) { if (only && p.toLowerCase() !== only.toLowerCase()) return; f.own[p] = (f.own[p] || 0) + pw; }); }
+    f.pw = postOwner_(L.ms[r.PR_No], posters);
+    if (jt.receivedAt && f.st.impl) { var pw = pfWd_(String(jt.receivedAt).slice(0, 10), f.st.impl); var ow = f.pw; if (ow && !(only && ow.toLowerCase() !== only.toLowerCase())) f.own[ow] = Math.round(((f.own[ow] || 0) + pw) * 100) / 100; }
     if (f.open) {
       var n = { step: '', since: '', holder: '', who: '', paused: false };
       if (isRTS_(r.Status)) { n.step = 'Corrected PR from the end-user'; n.holder = 'End-user (RTS)'; var sl = E.filter(function (e) { return e.Event === 'RTS slip printed'; }).pop(); n.since = day((sl && sl.At) || r.Step_Since || r.Assessed_At); n.paused = !pfNotice_(L, r.PR_No, sl ? String(sl.At) : ''); }
@@ -3762,6 +3772,7 @@ function pfFacts_(L, only) {
         var trs = trOf_(r.PR_No).filter(function (t) { return t.State !== 'done'; }), t = trs[trs.length - 1];
         if (t && t.State === 'out') { n.holder = String(t.To_Office || ''); n.since = day(t.Released_At) || n.since; n.step = String(t.Document || n.step); }
         else if (t) { n.holder = 'RP'; n.since = day(t.Handed_At) || n.since; }
+        else if (post && /^[nh]$/.test(turnAt_(r, L.ms[r.PR_No]))) { var hd = turnAt_(r, L.ms[r.PR_No]) === 'h'; n.step = 'Turnover to post-procurement'; n.holder = hd ? 'Post-procurement' : String(r.Processor || ''); if (hd) n.since = day(jt.handedAt) || n.since; }
         else n.holder = post ? 'Post-procurement' : String(r.Processor || '');
       }
       n.who = n.holder; if (n.step) f.now = n;
@@ -3769,7 +3780,7 @@ function pfFacts_(L, only) {
     out.push(f);
   });
   var lists = {}; ['svp', 'da', 'dc', 'lov', 'dbm'].forEach(function (t) { lists[t] = msListFor_({ Mode: { svp: 'SVP', da: 'DA', dc: 'DC', lov: 'Lease of Venue', dbm: 'PS-DBM' }[t] }).map(function (x) { return [x.id, x.name]; }); });
-  return { prs: out, lists: lists, hol: Object.keys(pfHol_()), today: today };
+  return { prs: out, lists: lists, hol: Object.keys(pfHol_()), today: today, posters: posters };
 }
 /* v-myrep: My reports (saved report setups) on the Reports page. One sheet of its own (no PR_No column); made when the admin next opens KAIROS.
    Only the setup is saved, never the figures. Rows are only marked Removed. */
@@ -3869,7 +3880,7 @@ function getPerformance(token, kind, period, who) {
   else if (kind === 'mine') out = pfFacts_(L, who);
   else out = pfUnitPage_(L, P);
   out.period = P; out.kind = kind; out.asOf = now_(); out.canAll = seesAll_(u.roles);
-  if (out.canAll) { out.people = { rp: pfPeople_(L, 'RP'), proc: pfPeople_(L, 'Processor'), post: pfPeople_(L, 'Post-procurement') }; }
+  if (out.canAll) { out.people = { rp: pfPeople_(L, 'RP'), proc: pfPeople_(L, 'Processor'), post: pfPosters_(L) }; }
   try { cachePutBig_(key, out, 120); } catch (e) {}
   return out;
 }
@@ -3918,10 +3929,11 @@ function pfProcPage_(L, P, who) {
   return { who: who, segs: PF_PROC, stats: stats, usual: usual, whole: { n: whole.length, avg: pfAvg_(whole), own: pfAvg_(share) }, waiting: waiting.slice(0, 20), vol: vol, weeks: pfWeeks_(segs, ['p1', 'p4']) };
 }
 function pfPostPage_(L, P, who) {
-  if (!who) who = pfPeople_(L, 'Post-procurement')[0] || '';
+  var main = postWho_(); if (!who) who = main[0] || '';
   var rows = [], today = today_();
   L.reg.forEach(function (r) {
     var jt = pfJ_(L, r.PR_No, 'jturn'); if (!jt.receivedAt) return;
+    var ow = postOwner_(L.ms[r.PR_No], main); if (ow && ow.toLowerCase() !== String(who).toLowerCase()) return;
     var rc = String(jt.receivedAt).slice(0, 10), coa = pfJ_(L, r.PR_No, 'coatx').date || '', fc = pfJ_(L, r.PR_No, 'filecopy').date || '', im = pfJ_(L, r.PR_No, 'impl').date || '';
     rows.push({ pr: r.PR_No, rc: rc, coa: coa, fc: fc, im: im, nCoa: coa ? pfWd_(rc, coa) : null, nFc: fc ? pfWd_(rc, fc) : null, nIm: im ? pfWd_(rc, im) : null,
                 late: jt.conformed && jt.handedAt ? pfWd_(jt.conformed, String(jt.handedAt).slice(0, 10)) : null, eu: r.End_User || '' });
@@ -21187,9 +21199,9 @@ PXV.team = function () {
 };
 /* one person's figures for the "Each person" table */
 function pxPerson(name, role, open) {
-  var mine = PX.F.prs.filter(function (f) { return role === 'Processor' ? f.proc === name : role === 'RP' ? f.own[name] != null : true; });
+  var mine = PX.F.prs.filter(function (f) { return role === 'Processor' ? f.proc === name : role === 'RP' ? f.own[name] != null : f.pw === name; });
   var s = pxSpan(mine, 'rec', 'impl'), own = pxAvg(s.rows.map(function (o) { return o.f.own[name]; }).filter(function (v) { return v != null; }));
-  var W = open.filter(function (o) { return role === 'Processor' ? o.holder === name : role === 'RP' ? o.holder === 'RP' : o.holder === 'Post-procurement'; });
+  var W = open.filter(function (o) { return role === 'Processor' ? o.holder === name : role === 'RP' ? o.holder === 'RP' : o.holder === 'Post-procurement' && (o.f.pw ? o.f.pw === name : (PX.F.posters || []).indexOf(name) >= 0); });
   return { avg: s.avg, prev: s.prev, n: s.n, own: own, wait: W.length, past: W.filter(function (o) { return o.past; }).length, s: s };
 }
 PXV.ind = function () {
@@ -21921,7 +21933,8 @@ html[data-mode=light] .gl-o{background:#d9a42c}
       if (r.st === ST.FOR_RELEASE || r.st === ST.RESUB) add('role:RP', dbStage(r));
       else {
         if (proc && r.proc) add(r.proc, dbStage(r));
-        if (post) add('role:Post-procurement', r.pn);
+        if (post && r.tu === 'n') { if (!proc) add(r.proc || 'role:Post-procurement', 'Turnover to post-procurement'); }
+        else if (post) add(r.pw || 'role:Post-procurement', r.tu === 'h' ? 'Receive the turnover' : r.pn);
       }
     });
     return out;
@@ -21933,7 +21946,7 @@ html[data-mode=light] .gl-o{background:#d9a42c}
     all.forEach(function (x) { if (x.who.indexOf('role:')) add(x.who, 'Processor'); });
     /* RP and post-procurement work: with one such person it is theirs; shared by several, it is a queue of its own */
     ['RP', 'Post-procurement'].forEach(function (role) {
-      var n = staff.filter(function (u) { return u.roles.indexOf(role) >= 0; }).map(function (u) { return u.name; });
+      var n = role === 'Post-procurement' && d.gl && d.gl.post ? d.gl.post : staff.filter(function (u) { return u.roles.indexOf(role) >= 0; }).map(function (u) { return u.name; });
       var L = all.filter(function (x) { return x.who === 'role:' + role || x.queue === role; });
       if (!L.length) return;
       if (n.length === 1) L.forEach(function (x) { x.queue = role; x.who = n[0]; });
