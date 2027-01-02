@@ -20885,5 +20885,18 @@ rfqDoc = function (d, f) {
 /* the event date of a Lease of Venue: typed once on the RFQ, prints on the cover letter and on the abstract */
 function ev164(V) { return V && V.evfrom ? per164(V.evfrom, V.evto || V.evfrom) : ''; }
 </script>
+<script>
+/* KAIROS v166: post-procurement's own steps are theirs to act on, and "Open PR" goes to their own page.
+   Before this, My Work compared the paper custody (still the processor's) and filed File copy under "Waiting on others",
+   and "Open PR" opened the processor's page, where the SNOD / SNOSS is the next step. Saving and routing rules are untouched. */
+v48Mine = (function (orig) { return function (t) {
+  if (t.go !== 'post') return orig.apply(this, arguments);
+  var c = String(t.r.Custody || ''), me = String(S.user.name || '').toLowerCase();
+  if (/^File copy/i.test(t.act) || c.toLowerCase().indexOf(me) >= 0) return true;
+  return !/^RP · |^(COA|PSMU or end-user) · out since/.test(c); }; })(v48Mine);
+kwOpen = (function (orig) { return function (t) {
+  var R = (S.user && S.user.roles) || [], only = R.indexOf('Post-procurement') >= 0 && !['Processor', 'Supervisor', 'Admin', 'RP'].some(function (x) { return R.indexOf(x) >= 0; });
+  return orig.call(this, only && t.go === 'assess' ? Object.assign({}, t, { go: 'post' }) : t); }; })(kwOpen);
+</script><!--/v166post-->
 </body>
 </html>
