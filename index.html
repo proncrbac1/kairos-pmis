@@ -583,6 +583,7 @@ function rows0_(name) {
       if (v instanceof Date) v = Utilities.formatDate(v, TZ, 'yyyy-MM-dd');
       o[head[j]] = (typeof v === 'string') ? v.trim().replace(/direct canvass(ing)?/gi, 'Direct Contracting').replace(/^(\d+ papers · to )(?!post-procurement)[^·]+?( · conforme .*)?$/, '$1post-procurement$2') : v;
     }
+    if (name === TAB.log && /: \[\{/.test(o.Detail)) o.Detail = sayList175_(o.Detail);   // v175
     out.push(o);
   }
   return out;
@@ -2588,7 +2589,7 @@ function putMilestone_(r, stepId, values, u, at) {
     if (f.type === 'date' && clean[f.key]) summary.push(f.label.replace(/^Date /, '').replace(/ \(.*\)$/, '') + ' ' + clean[f.key]);
     if (f.type === 'supplier' && clean[f.key + 'Name']) summary.push(clean[f.key + 'Name']);
     if (f.type === 'money' && clean[f.key]) summary.push('₱' + Number(clean[f.key]).toLocaleString('en-US', { minimumFractionDigits: 2 }));
-    if ((f.type === 'num' || f.type === 'text' || f.type === 'select') && clean[f.key]) summary.push(f.label + ': ' + clean[f.key]);
+    if ((f.type === 'num' || f.type === 'text' || f.type === 'select') && clean[f.key]) summary.push(sayList175_(f.label + ': ' + clean[f.key]));
     if (f.type === 'term' && clean[f.key]) summary.push('Term: ' + clean[f.key]);
   });
   return { step: st, docNo: docNo, docNo2: typeof docNo2 !== 'undefined' ? docNo2 : '', summary: summary.slice(0, 6).join(' · ') };
@@ -2611,7 +2612,7 @@ function saveMilestone(token, prNo, stepId, values, opt157) {
     var withSup = stepId === 'rfq' && needsRfqSup_(templateOf_(r.Mode)) && values && Array.isArray(values.rfqSup);
     if (withSup && values.rfqSup.filter(function (x) { return x && x.id; }).length < 3) throw new Error('Add at least 3 suppliers sent the RFQ.');
     if (withSup) checkRfqSup_(values.rfqSup);
-    guard157_(r, msState_(r), stepId, values);   // v157
+    values = both175_(r, msState_(r), [[stepId, values]], opt157, u)[0][1]; guard157_(r, msState_(r), stepId, values);   // v157
     var at = now_(), res = putMilestone_(r, stepId, values, u, at);
     if (withSup) {
       var got = putRfqSup_(r, values.rfqSup, u, at, values.sent);
@@ -2641,11 +2642,33 @@ function saveSteps(token, prNo, list, opt157) {
       log_(u.name, prNo, 'Procurement started', 'first milestone saved'); r = findPR_(prNo);
     }
     if (r.Status !== ST.PROC && r.Status !== ST.DONE) throw new Error('Milestones are recorded after the routing slip is printed (status: ' + r.Status + ').');
-    var at = now_(), L157 = msState_(r); list.forEach(function (it) { guard157_(r, L157, it[0], it[1]); });   // v157: all or nothing
+    var at = now_(), L157 = msState_(r); list = both175_(r, L157, list, opt157, u); list.forEach(function (it) { guard157_(r, L157, it[0], it[1]); });   // v157: all or nothing
     list.forEach(function (it) { var res = putMilestone_(findPR_(prNo), it[0], it[1] || {}, u, at); log_(u.name, prNo, res.step.name, res.summary || 'Saved'); });
     settle157_(prNo, list.map(function (it) { return it[0]; }), u, at, opt157 && opt157.draft);
     return full_(refreshNext_(findPR_(prNo), at, { Updated_By: u.name, Updated_At: at }));
   });
+}
+
+/* ============ v175 (audit, 2 Jan 2027): two people in one milestone window; lists written in words ============ */
+/* history and notices: "Items: 2 items" and never the stored list itself (older entries are cleaned when read) */
+function sayList175_(s) { return String(s == null ? '' : s).replace(/([^·:]*): \[\{.*?\}\](?= · |$)/g, function (m, label) { var n = 0; try { n = JSON.parse(m.slice(label.length + 2)).length; } catch (e) { n = (m.match(/\{"/g) || []).length; } return label + ': ' + n + (n === 1 ? ' item' : ' items'); }); }
+function show175_(f, v) { var s = String(v == null ? '' : v).trim(), j = null; if (!s) return '(blank)'; if (/^[\[{]/.test(s)) { try { j = JSON.parse(s); } catch (e) {} }
+  if (Array.isArray(j)) return j.map(function (q) { if (!q || typeof q !== 'object') return String(q); if (q.desc !== undefined) return [q.qty, q.unit, q.desc, q.abc || q.price ? '₱' + (q.abc || q.price) : ''].filter(String).join(' '); return [q.supplierName || q.name || q.id || '', q.amount ? '₱' + q.amount : '', q.date || ''].filter(String).join(' '); }).join('; ').slice(0, 300) || '(blank)';
+  return val157_(f, (function () { var o = {}; o[f.key] = s; if (f.type === 'supplier') { var p = suppliers_().filter(function (x) { return x.id === s; })[0]; o[f.key + 'Name'] = p ? p.name : s; } return o; })()); }
+/* opt.base175 = { step: { box: [what this window showed] } }, from the screen. A box only the other person changed keeps their entry.
+   A box both changed is not saved until the person chooses (opt.pick175 = { 'step|box': 'mine' or 'theirs' }). Returns a copy: a save may run again. */
+function both175_(r, L, list, opt, u) {
+  var B = opt && opt.base175, pick = (opt && opt.pick175) || {}, rows = [], said = [], who = '';
+  var out = list.map(function (it) { var id = it[0], val = it[1], b = B && B[id], x = ms157_(L, id); if (!val || typeof val !== 'object') return it; var o = Object.assign({}, val); if (!b || !x || id === 'spaf') return [id, o]; var v = x.values || {}, by = String((msRows_(r.PR_No)[id] || {}).By || '');
+    flds157_(x).forEach(function (f) { var k = f.key, n = function (s) { return norm157_(f, s); }, K = (Array.isArray(b[k]) ? b[k] : ['']).map(n), cur = n(v[k]); if (K.indexOf(cur) >= 0) return;
+      if (val[k] === undefined || K.indexOf(n(val[k])) >= 0) { o[k] = v[k] == null ? '' : v[k]; return; } if (n(val[k]) === cur) return;
+      var p = pick[id + '|' + k], M = show175_(f, val[k]), T = show175_(f, v[k]);
+      if (p === 'theirs') o[k] = v[k] == null ? '' : v[k]; else if (p !== 'mine') { who = who || by; rows.push({ k: id + '|' + k, label: f.label, mine: M, theirs: T, by: by }); return; }
+      said.push([x.name, f.label + ': kept ' + (p === 'mine' ? M : T) + ' · not kept ' + (p === 'mine' ? T + (by ? ' (' + by + ')' : '') : M + ' (' + u.name + ')')]); });
+    return [id, o]; });
+  if (rows.length) throw new Error('SAMEBOX175' + JSON.stringify({ rows: rows }));
+  said.forEach(function (s) { log_(u.name, r.PR_No, s[0] + ': two people changed the same box', s[1]); });
+  return out;
 }
 
 /* Every number KAIROS issued, for the Transactions tab (processors, supervisor, admin). */
@@ -5507,14 +5530,18 @@ saveMyMobile = function (token, mobile) {
 };
 getMaster = (function (orig) { return function (token) { var d = orig(token); d.users.forEach(function (x) { var m = kfbMob_(x.name); if (m != null) x.mobile = m; }); return d; }; })(getMaster);
 mdSave_ = (function (orig) { return function (u, kind, rec, o) { var r = orig(u, kind, rec, o); if (kind === 'user') PropertiesService.getScriptProperties().deleteProperty('mobile:' + String(o ? o.name : rec.name).toLowerCase()); return r; }; })(mdSave_);
-/* v128: Start fresh for testing (admin only). Deletes every PR and everything tied to a PR (checklists, milestones,
-   routing, events, documents list), the settings log and report progress, and sets the numbering counters back to 0.
-   Keeps users, the Supplier Directory, settings and lists. */
-function kfbStartFresh(token, confirmText) {
-  var u = authAdmin_(token);
-  if (String(confirmText || '').trim().toUpperCase() !== 'DELETE') throw new Error('Type DELETE to confirm.');
+/* v175: Delete all records, for the official start (admin only). Deletes every PR with everything tied to it (checklists, findings, milestones,
+   routing, papers, messages, history, uploaded files), report entries and the settings log, and puts every number back to the first one.
+   Calendar entries and incidents that name a PR go too, because the same PR number will be used again; the others only when ticked.
+   Users, suppliers, officials, settings, lists and saved reports stay. */
+function kfbStartFresh(token, confirmText, also) {
+  var u = authAdmin_(token); also = also || {};
+  if (String(confirmText || '').trim().toUpperCase() !== 'DELETE ALL') throw new Error('Nothing was deleted. Type DELETE ALL to confirm.');
   return withLock_(function () {
-    var rows = 0, prs = 0, ss = SpreadsheetApp.getActive();
+    var rows = 0, prs = 0, ss = SpreadsheetApp.getActive(), files = {}, ix = fidx();
+    Object.keys(ix).forEach(function (id) { if (!/\/Calendar$/.test(ix[id].p)) files[id] = 1; });
+    [[TAB.cal, 'Pr', also.cal], [TAB.inc, 'Ref_PR', also.inc]].forEach(function (t) { var sh = ss.getSheetByName(t[0]); if (!sh || sh.getLastRow() < 2) return;
+      rows_(t[0]).slice().reverse().forEach(function (r) { if (!t[2] && !String(r[t[1]] || '').trim() && r.Removed !== 'Yes') return; if (r.File_Id) files[r.File_Id] = 1; sh.deleteRows(r._row, 1); rows++; }); });
     ss.getSheets().forEach(function (sh) {
       var last = sh.getLastRow(); if (last < 2) return;
       var h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0], nm = sh.getName();
@@ -5522,8 +5549,10 @@ function kfbStartFresh(token, confirmText) {
     });
     var c = ss.getSheetByName(TAB.counters);
     if (c && c.getLastRow() > 1) { var n = c.getLastRow() - 1; c.getRange(2, 3, n, 1).setValues(Array.apply(null, Array(n)).map(function () { return [0]; })); }
+    var F = Object.keys(files).filter(function (id) { return ix[id]; }); F.forEach(function (id) { DriveApp.getFileById(id).setTrashed(true); });
+    PropertiesService.getScriptProperties().setProperty('kfb_fresh', String(Date.now()));
     try { CacheService.getScriptCache().put('pulse', String(Date.now()), 21600); } catch (e) {}
-    return { prs: prs, rows: rows, by: u.name, at: now_() };
+    return { prs: prs, rows: rows, files: F.length, by: u.name, at: now_() };
   });
 }
 
@@ -5533,7 +5562,7 @@ function kfbStartFresh(token, confirmText) {
 
   /* ---------------- documents <-> sheets ---------------- */
   /* v134: settings only an admin may change stay in g:_props; what staff screens keep (file list, read marks) goes to g:_work. */
-  function adminProp(k) { return /^(SALT|LAST_SYNC|STATUS_PAGE|RFQ_MAIL_USERS|kfb_bridge|kfb_pub_done|tpl_.*)$/.test(k); }
+  function adminProp(k) { return /^(kfb_fresh|SALT|LAST_SYNC|STATUS_PAGE|RFQ_MAIL_USERS|kfb_bridge|kfb_pub_done|tpl_.*)$/.test(k); }
   function propsJson(adm) { var o = {}; Object.keys(PROPS).forEach(function (k) { if (adminProp(k) === adm) o[k] = PROPS[k]; }); return JSON.stringify(o); }
   var CUR = {}, CURP = {}, V = 0;          // stored JSON per key, parsed per key, version
   function docJson(k) {
@@ -5574,7 +5603,11 @@ function kfbStartFresh(token, confirmText) {
   function isOn(name) { var sh = SS.sheets.Users; if (!sh) return false; var h = sh.d[0] || [], ni = h.indexOf('Name'), ai = h.indexOf('Active');
     for (var i = 1; i < sh.d.length; i++) if (String(sh.d[i][ni]).toLowerCase() === String(name).toLowerCase()) return yes(sh.d[i][ai]); return false; }
   function yes(v) { return /^(yes|y|true|1)$/i.test(String(v == null ? 'Yes' : v)); }
-  function ensureSession(token) { if (!token || !ME || !isOn(ME.name) || CACHE['s:' + token]) return; CACHE['s:' + token] = { v: JSON.stringify({ name: ME.name, roles: rolesOf(ME.name) }), t: 0 }; }
+  /* v175: the 6 hours count from the last time the person touched KAIROS, not from the sign-in */
+  var IDLE_MS = 6 * 3600000, TOUCH = Date.now(), AWAY = false;
+  ['pointerdown', 'keydown', 'input', 'wheel', 'touchstart'].forEach(function (e) { window.addEventListener(e, function () { if (Date.now() - TOUCH > IDLE_MS) AWAY = true; TOUCH = Date.now(); }, { capture: true, passive: true }); });
+  function ensureSession(token) { if (!token || !ME || !isOn(ME.name)) return; var e = CACHE['s:' + token]; if (Date.now() - TOUCH > IDLE_MS) AWAY = true; if (AWAY) { delete CACHE['s:' + token]; return; }
+    if (e) { if (e.t) e.t = Date.now() + IDLE_MS; return; } CACHE['s:' + token] = { v: JSON.stringify({ name: ME.name, roles: rolesOf(ME.name) }), t: 0 }; }
   function emailOf(name) { return String(name).trim().toLowerCase().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '') + '@kairos-pmis.app'; }
   function pw(pin) { return 'kp-' + String(pin).trim(); }
 
@@ -5604,13 +5637,19 @@ function kfbStartFresh(token, confirmText) {
     return { res: res, err: err, changes: changes, n: n, files: FILEQ.slice(), mails: MAILQ.slice(), pubs: n ? pubsFor(Object.keys(changes)) : {} };
   }
   function exec(fn, args) { return Promise.resolve().then(function () { return execNow(fn, args); }); }   // always a promise, so sign-out and the like never stop half-way
+  /* v175: plain words when the internet drops */
+  var NONET = 'No internet. This is not saved yet. What you typed stays in the window. Check the connection, then save again.', CUT = 'The internet dropped while saving. Check if your entry was saved. If not, save it again.';
+  function plain(e) { var m = String(e && e.message || e), c = e && e.code; if (/client is offline/i.test(m)) return new Error(NONET);
+    return c === 'unavailable' || c === 'deadline-exceeded' || c === 'auth/network-request-failed' || /network error|failed to fetch/i.test(m) ? new Error(CUT) : e; }
   function execNow(fn, args) {
     if (!SRV[fn]) return Promise.reject(new Error('Not available in this version: ' + fn));
-    var tries = 0;
+    var tries = 0, fresh = PROPS.kfb_fresh;
     function attempt() {
+      if (PROPS.kfb_fresh !== fresh) { BUSY = false; if (window.kfbFresh) window.kfbFresh(); throw new Error('The admin deleted the old records for the official start. Nothing was saved.'); }
       BUSY = true;
       var r = runOnce(fn, args);
       if (!r.n && !r.files.length && !r.mails.length) { BUSY = false; if (r.err) throw r.err; return r.res; }
+      if (navigator.onLine === false) { rebuild(); BUSY = false; if (PENDING) { PENDING = false; catchUp(); } throw new Error(NONET); }
       return STORE.commit(V, r.changes, r.files, r.pubs, r.mails, peopleOf(r.changes)).then(function (nv) {
         setDocs(r.changes); V = nv; bumpPulse(); BUSY = false;
         if (PENDING) { PENDING = false; catchUp(); }
@@ -5627,7 +5666,7 @@ function kfbStartFresh(token, confirmText) {
   /* Public QR status pages: the same page as the Apps Script one, saved per PR token, readable without signing in. */
   function tokenOf(pr) { var sh = SS.sheets.PR_Register; if (!sh) return ''; var h = sh.d[0] || [], pc = h.indexOf('PR_No'), tc = h.indexOf('Token');
     for (var i = 1; i < sh.d.length; i++) if (String(sh.d[i][pc]).trim() === pr) return String(sh.d[i][tc] || ''); return ''; }
-  function pubsFor(keys) { var out = {}; keys.forEach(function (k) { if (k.indexOf('p:') !== 0) return; var t = tokenOf(k.slice(2)); if (!t) return;
+  function pubsFor(keys) { var out = {}; keys.forEach(function (k) { if (k.indexOf('p:') !== 0) return; var t = tokenOf(k.slice(2)); if (!t) { try { var g = CURP[k].PR_Register, gh = SS.sheets.PR_Register.d[0]; t = String(g[0][gh.indexOf('Token')] || ''); } catch (e) {} } if (!t) return;
     try { if (SRV.rcReset_) SRV.rcReset_(); out[t] = SRV.kfbTrackHtml_(t); } catch (e) { console.warn('pub', e); } }); return out; }
   function rebuildPubs() {
     var keys = Object.keys(CURP).filter(function (k) { return k.indexOf('p:') === 0; });
@@ -5647,7 +5686,7 @@ function kfbStartFresh(token, confirmText) {
   /* Special calls that need Firebase sign-in or the browser. */
   var SPECIAL = {
     loginNames: function () { return Promise.resolve([]); },   // v134: no public list of names
-    login: function (name, pin) {
+    login: function (name, pin) { AWAY = false; TOUCH = Date.now();
       return STORE.signIn(emailOf(name), pw(pin)).then(function (uid) {
         return STORE.member(uid).then(function (m) { if (!m) { STORE.signOut(); throw new Error('This account is not set up in KAIROS yet. Ask the admin.'); } if (m.active === false) { STORE.signOut(); throw new Error('Your access is switched off. Ask the admin.'); } ME = { uid: uid, name: m.name };
           return (LOADED = LOADED || load()); });
@@ -5678,7 +5717,7 @@ function kfbStartFresh(token, confirmText) {
     kfbTrail: function (token) { return LOADED.then(function () { if (rolesOf(ME ? ME.name : '').indexOf('Admin') < 0) throw new Error('Admin only.'); return STORE.trail(200); }); },
     kfbRebuildPubs: function () { return LOADED.then(rebuildPubs); },
     kfbDataInfo: function () { return LOADED.then(function () { return STORE.getSys('backup'); }).then(function (b) { var ix = fidx(), n = 0, sz = 0; Object.keys(ix).forEach(function (k) { n++; sz += ix[k].s || 0; });
-      return { backup: b, files: n, bytes: sz, bridge: PROPS.kfb_bridge || '', prs: Object.keys(CURP).filter(function (k) { return k.indexOf('p:') === 0; }).length }; }); },
+      return { backup: b, files: n, bytes: sz, bridge: PROPS.kfb_bridge || '', prs: Object.keys(CURP).filter(function (k) { return k.indexOf('p:') === 0 && CUR[k].length > 2; }).length }; }); },
     kfbSetBridge: function (token, url) { return LOADED.then(function () { return exec('kfbSetBridge_', [token, url]); }); }
   };
   /* PDFs: drawn in the browser (html2pdf, loaded the first time it is needed). */
@@ -5742,7 +5781,7 @@ function kfbStartFresh(token, confirmText) {
     return p;
   }
   function mk(ok, fail) { var o = { withSuccessHandler: function (f) { return mk(f, fail); }, withFailureHandler: function (f) { return mk(ok, f); } };
-    return new Proxy(o, { get: function (t, k) { if (k in t) return t[k]; return function () { var a = Array.prototype.slice.call(arguments); call(k, a).then(function (r) { ok && ok(r); }, function (e) { console.warn('KFB', k, e); fail && fail(e instanceof Error ? e : new Error(String(e))); }); }; } }); }
+    return new Proxy(o, { get: function (t, k) { if (k in t) return t[k]; return function () { var a = Array.prototype.slice.call(arguments); call(k, a).then(function (r) { ok && ok(r); }, function (e) { console.warn('KFB', k, e); e = plain(e); fail && fail(e instanceof Error ? e : new Error(String(e))); }); }; } }); }
   window.google = { script: { run: mk(null, null), url: { getLocation: function (cb) { var q = {}; location.search.replace(/^\?/, '').split('&').forEach(function (p) { if (!p) return; var kv = p.split('='); q[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || ''); }); setTimeout(function () { cb({ parameter: q, hash: location.hash }); }, 0); } } } };
 
   /* Resume a session after a page reload when Firebase still remembers the sign-in. */
@@ -5757,7 +5796,7 @@ function kfbStartFresh(token, confirmText) {
     var docs = {}; Object.keys(keys).forEach(function (k) { docs[k] = docJson(k); }); return docs;
   }
   window.KFB = { ready: READY, seedDocs: seedDocs,
-    emailOf: emailOf, pw: pw, weakPin: weakPin, WEAK: WEAK, isTrack: !!QT, rebuildPubs: function () { return rebuildPubs(); }, openFile: openFile, state: function () { return { v: V, docs: Object.keys(CUR).length, me: ME }; }, SRV: SRV, SS: SS, catchUp: catchUp };
+    emailOf: emailOf, pw: pw, weakPin: weakPin, WEAK: WEAK, isTrack: !!QT, rebuildPubs: function () { return rebuildPubs(); }, openFile: openFile, state: function () { return { v: V, docs: Object.keys(CUR).length, me: ME }; }, SRV: SRV, SS: SS, catchUp: catchUp, fresh: function () { return PROPS.kfb_fresh || ''; } };
 })();
 </script><script>/* KAIROS on Firebase · first-run setup (shown only until the project has its first admin). */
 (function () {
@@ -9073,7 +9112,7 @@ function ask(o) {
 function sessionEnded() {
   if (S._ended) return; S._ended = true;
   signedOut('');
-  ask({ tone: 'bl', title: 'Your session ended', sub: 'You were signed in for 6 hours.', msg: 'Sign in again to continue. Nothing you saved is lost.', ok: 'Sign in again', cancel: false })
+  ask({ tone: 'bl', title: 'Your session ended', sub: 'KAIROS was not used for 6 hours.', msg: 'Sign in again to continue. Nothing you saved is lost.', ok: 'Sign in again', cancel: false })
     .then(function () { S._ended = false; $('lgPin').focus(); });
 }
 function busy(btn, on, label) { if (!btn) return; if (on) { btn._l = btn.innerHTML; btn.disabled = true; btn.textContent = label || 'Working…'; } else { btn.disabled = false; btn.innerHTML = btn._l || btn.innerHTML; } }
@@ -19861,20 +19900,25 @@ var LK = { full: {}, sel: null, pass: false, t: 0, html: '' };
       '<span></span><span><button type="button" class="btn" id="kfbIm"' + (br ? '' : ' disabled') + '>Open the import tool…</button></span></div>' +
       '<h4>Files</h4><div class="g2"><span class="l">Storage used</span><span><span class="bar"><i style="width:' + Math.max(used, 0.5).toFixed(1) + '%"></i></span>' + mb(i.bytes) + ' of 1 GB <span class="l">· ' + i.files + ' files · about 6 MB per file</span></span></div>' +
       '<h4>QR status pages</h4><div class="g2"><span class="l">Pages</span><span>' + i.prs + ' PRs <span class="l">· updated by themselves on every save</span></span><span></span><span><button type="button" class="btn" id="kfbQr">Rebuild all QR pages</button></span></div>' +
-      '<h4>Start fresh (testing)</h4><div class="g2"><span class="l">Records</span><span>Deletes every PR and its checklists, milestones, routing and history, and resets the numbering to the first number. Users, the Supplier Directory and settings stay.</span><span></span><span class="red">This cannot be undone. Back up first if you may need the records.</span><span></span><span><button type="button" class="btn" id="kfbFr">Delete all records…</button></span></div>' +
       '<h4>Save trail</h4><div class="g2"><span class="l">Record</span><span>Who saved what, and when. Nobody can edit or delete a line.</span><span></span><span><button type="button" class="btn" id="kfbTr">Open the save trail…</button></span></div>' +
       '<h4>Backup tool</h4><div class="g2"><span class="l">Web app address</span><span><input type="text" id="kfbBr" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(br) + '"></span>' +
-      '<span></span><span>' + (br ? '<span class="l">The backup and import run in this Apps Script, as proncrbac1.</span>' : '<span class="amb">Not set up yet.</span>') + ' <button type="button" class="btn" id="kfbBrS">Save</button></span></div>';
+      '<span></span><span>' + (br ? '<span class="l">The backup and import run in this Apps Script, as proncrbac1.</span>' : '<span class="amb">Not set up yet.</span>') + ' <button type="button" class="btn" id="kfbBrS">Save</button></span></div>' +
+      '<details class="fr175"><summary>Official start: delete all records</summary><div class="g2"><span class="l">Deleted</span><span>Every PR with its checklists, milestones, routing, messages, history and uploaded files. Report entries and the settings log. Calendar entries and incidents that name a PR. All numbers start again from the first one.</span>' +
+      '<span class="l">Kept</span><span>Users and PINs, suppliers, officials’ names, settings, lists, saved reports and the save trail.</span>' +
+      '<span class="l">Also delete</span><span><label><input type="checkbox" id="kfbFrC"> The other Calendar entries</label><br><label><input type="checkbox" id="kfbFrI"> The other incidents and risks</label></span>' +
+      '<span class="l">Before you start</span><span><label><input type="checkbox" id="kfbFrB"> I pressed Back up now, and Last backup above shows it.</label><br><span class="red">This cannot be undone. Uploaded files are not in the backup.</span></span>' +
+      '<span></span><span><button type="button" class="btn" id="kfbFr" disabled>Delete all records…</button></span></div></details>';
     $('kfbd').innerHTML = h;
     var go = function (q) { window.open(link(q), '_blank'); };
     $('kfbBk').onclick = function () { go('backup'); }; $('kfbIm').onclick = function () { go('import'); };
     $('kfbXl').onclick = function () { window.open('https://docs.google.com/spreadsheets/d/' + b.id + '/export?format=xlsx', '_blank'); };
     $('kfbQr').onclick = function () { var x = this; busy(x, true, 'Rebuilding…'); call('kfbRebuildPubs', S.token).then(function (n) { busy(x, false); notify('s', 'QR pages rebuilt', n + ' PR status pages are up to date.'); }).catch(function (e) { busy(x, false); notify('e', "Couldn't rebuild", e.message); }); };
     $('kfbTr').onclick = trail;
-    $('kfbFr').onclick = function () { var x = this;
-      ask({ tone: 'r', title: 'Delete all records?', sub: i.prs + ' PRs and everything tied to them will be deleted. Numbering starts again from the first number.', reason: { label: 'Type DELETE to confirm', placeholder: 'DELETE' }, ok: 'Delete all records', cancel: 'Go back' })
+    $('kfbFrB').onchange = function () { $('kfbFr').disabled = !this.checked; };
+    $('kfbFr').onclick = function () { var x = this, also = { cal: $('kfbFrC').checked, inc: $('kfbFrI').checked };
+      ask({ tone: 'r', title: 'Delete all records?', sub: i.prs + ' PRs and everything tied to them will be deleted for everyone. Last backup: ' + (b && b.at ? b.at : 'none yet') + '.', reason: { label: 'Type DELETE ALL to confirm', placeholder: 'DELETE ALL' }, ok: 'Delete all records', cancel: 'Go back' })
         .then(function (r) { if (!r) return; var t = typeof r === 'string' ? r : (r.reason || ''); busy(x, true, 'Deleting…');
-          call('kfbStartFresh', S.token, t).then(function (o) { busy(x, false); notify('s', 'All records deleted', o.prs + ' PRs removed · numbering reset'); setTimeout(function () { location.reload(); }, 1500); })
+          call('kfbStartFresh', S.token, t, also).then(function (o) { notify('s', 'All records deleted', o.prs + ' PRs and ' + o.files + ' files removed. The numbers start again from the first one.'); setTimeout(function () { location.reload(); }, 2500); })
             .catch(function (e) { busy(x, false); notify('e', "Couldn't delete", e.message); }); }); };
     $('kfbBrS').onclick = function () { var x = this; busy(x, true, 'Saving…'); call('kfbSetBridge', S.token, $('kfbBr').value).then(function () { busy(x, false); notify('s', 'Saved', 'The backup tool address is set.'); call('kfbDataInfo', S.token).then(function (i2) { paint(d, i2); }); }).catch(function (e) { busy(x, false); notify('e', "Couldn't save", e.message); }); };
   }
@@ -23700,7 +23744,7 @@ var L173 = (function () {
       if (JSON.stringify(r) === was) return;
       var n = (c.events || []).length, me = S.user.name, last = (r.events || []).slice(n).filter(function (e) { return e.by !== me; }).pop();
       S.det[v] = r; want = { v: v, no: no }; settle();
-      if (last) notify('n', no + ': ' + last.event, (last.by ? last.by + ' · ' : '') + String(last.detail || '').slice(0, 90));
+      if (last) notify('n', no + ': ' + last.event, (last.by ? last.by + ' · ' : '') + (function (t) { return t.length > 90 ? t.slice(0, 91).replace(/ · [^·]*$/, '').slice(0, 90) : t; })(String(last.detail || '')));
     }).catch(function () {});
   };
   function page() {
@@ -23858,5 +23902,51 @@ var L173 = (function () {
   setInterval(function () { place(); if (win && !(S.token && S.user)) close(); }, 1500);   // a resumed session skips start(); sign-out closes the window
 })();
 </script><!--/quickguide-->
+<script>
+/* ============ v175 (audit, 2 Jan 2027): two people with the same milestone window open never erase each other ============ */
+(function () {
+  var copy = function (o) { return o == null ? o : JSON.parse(JSON.stringify(o)); };
+  /* what the window showed when it opened */
+  var snap = function (d) { if (!d || !d.pr) return null; var m = {}; (d.ms || []).forEach(function (x) { var o = m[x.id] = {}; Object.keys(x.values || {}).forEach(function (k) { o[k] = [x.values[k]]; }); });
+    return { no: d.pr.PR_No, ms: m, whole: { spaf: [whole(d, 'spaf')], cancel: [whole(d, 'cancel')] } }; };
+  var now = function () { return S.det && S.det[S.view === 'aft' ? 'post' : 'assess']; };
+  /* technical verification and cancellation are saved as one piece; the RP's own dates are not somebody's typing */
+  function whole(d, id) { var x = id === 'spaf' ? d.spaf : ((d.ms || []).filter(function (y) { return y.id === id; })[0] || {}).values, skip = {}; (((d.tran || {})[id]) || []).forEach(function (t) { skip[t.out] = skip[t.back] = 1; });
+    return JSON.stringify(x || null, function (k, v) { return (k && skip[k]) || v === '' || v == null ? undefined : v; }) || ''; }
+  new MutationObserver(function (L) { L.forEach(function (m) { [].forEach.call(m.addedNodes, function (w) { if (w.nodeType === 1 && w.classList.contains('kov') && !w._b175) w._b175 = snap(now()); }); }); }).observe(document.body, { childList: true });
+  k63Form = (function (orig) { return function (d, c) { var F = orig.apply(this, arguments), w = F && F.w; if (!w || !d || !d.pr) return F; var b = w._b175 = snap(d), t = 0;
+    var put = function () { if (t || !b || !c.V || typeof c.V !== 'object' || !b.ms[c.id]) return; var o = b.ms[c.id]; Object.keys(c.V).forEach(function (k) { (o[k] = o[k] || ['']).push(copy(c.V[k])); }); };   // boxes KAIROS filled in by itself are not typing
+    put(); setTimeout(put, 0); ['input', 'change'].forEach(function (e) { w.addEventListener(e, function () { t = 1; }, true); }); return F; }; })(k63Form);
+  var baseOf = function (no) { var W = [].filter.call(document.querySelectorAll('.kov'), function (w) { return w._b175 && w._b175.no === no; }); return W.length ? W[W.length - 1]._b175 : null; };
+  var learn = function (b, list, r) { if (!b) return; list.forEach(function (it) { var o = b.ms[it[0]] = b.ms[it[0]] || {}, x = ((r && r.ms) || []).filter(function (y) { return y.id === it[0]; })[0]; Object.keys(it[1] || {}).forEach(function (k) { o[k] = [copy(it[1][k])]; });
+    Object.keys((x || {}).values || {}).forEach(function (k) { (o[k] = o[k] || []).push(x.values[k]); }); }); };
+  function choose(no, rows) { var pick = {}, one = rows[0], by = one.by && one.by !== S.user.name ? one.by : 'Someone else';
+    var p = ask({ tone: 'a', title: rows.length > 1 ? 'Two people changed the same boxes' : 'Two people changed the same box', sub: 'PR ' + no + ' · ' + by + ' saved while you were typing.',
+      msg: rows.map(function (q, i) { var R = function (v, n, t) { return '<label class="sb175"><input type="radio" name="sb175_' + i + '" value="' + v + '" data-k="' + esc(q.k) + '"><span><b>' + esc(n) + '</b>' + esc(t) + '</span></label>'; }; return '<div class="sbx175"><div>' + esc(q.label) + '</div>' + R('mine', 'Yours', q.mine) + R('theirs', q.by && q.by !== S.user.name ? q.by : 'Other entry', q.theirs) + '</div>'; }).join(''),
+      note: 'The entry you don’t choose stays in the PR history.', ok: 'Save', cancel: 'Go back' });
+    var ov = document.querySelector('.kd-ov'), ok = ov.querySelector('#kdOk'); ok.disabled = true; ov.addEventListener('change', function (e) { if (!e.target.dataset.k) return; pick[e.target.dataset.k] = e.target.value; ok.disabled = Object.keys(pick).length < rows.length; });
+    setTimeout(function () { var f = ov.querySelector('input[type=radio]'); if (f) f.focus(); }, 60);
+    return p.then(function (y) { return y ? pick : null; }); }
+  var back = function () { return new Error('Not saved yet. What you typed is still in the window.'); };
+  call = (function (orig) { return function (fn) {
+    var me = this, a = [].slice.call(arguments), many = fn === 'saveSteps', single = fn === 'saveMilestone';
+    if (many || single) { var at = many ? 4 : 5, no = a[2], b = baseOf(no), list = many ? copy(a[3]) : [[a[3], copy(a[4])]]; if (!b || !Array.isArray(list)) return orig.apply(me, a);
+      while (a.length < at) a.push(undefined); var base = {}; list.forEach(function (it) { base[it[0]] = copy(b.ms[it[0]] || {}); });
+      var go = function (pick) { a[at] = Object.assign({}, a[at], { base175: base, pick175: pick }); return orig.apply(me, a).then(function (r) { learn(b, list, r); return r; }, function (e) {
+        var m = /^SAMEBOX175(.*)$/.exec(e.message || ''); if (!m) throw e; return choose(no, JSON.parse(m[1]).rows).then(function (p) { if (!p) throw back(); return go(Object.assign({}, pick, p)); }); }); };
+      return go({}); }
+    if (fn === 'saveSpaf' || fn === 'saveCancel') { var id = fn === 'saveSpaf' ? 'spaf' : 'cancel', B = baseOf(a[2]); if (!B) return orig.apply(me, a);
+      var send = function () { return orig.apply(me, a).then(function (r) { if (r && r.pr) B.whole[id].push(whole(r, id)); return r; }); };
+      return orig.call(me, 'getPR', S.token, a[2]).then(function (d) { if (B.whole[id].indexOf(whole(d, id)) >= 0) return send(); var L = (d.events || []).filter(function (e) { return e.by !== S.user.name; }).pop();
+        return ask({ tone: 'a', title: 'Someone else saved this step', sub: 'PR ' + a[2] + (L ? ' · ' + L.by : ''), msg: 'This step changed after you opened the window. If you save yours, it replaces that entry.', ok: 'Save mine', cancel: 'Go back' }).then(function (y) { if (!y) throw back(); return send(); }); }); }
+    return orig.apply(me, a); }; })(call);
+  /* after Delete all records, every open page starts over */
+  var F = null, again = function () { if (F !== 'x') { F = 'x'; ask({ tone: 'a', title: 'The records were deleted', msg: 'The admin cleared KAIROS for the official start. This page opens again now.', ok: 'OK' }); setTimeout(function () { location.reload(); }, 4000); } };
+  window.kfbFresh = again;
+  var iv = setInterval(function () { if (S.token && KFB.state().v) { F = KFB.fresh(); clearInterval(iv); } }, 500);   // also after a page reload, when start() ran before this script
+  window.kfbRemoteChange = (function (orig) { return function () { if (F !== null && F !== 'x' && KFB.fresh() !== F) return again(); if (orig) return orig.apply(this, arguments); }; })(window.kfbRemoteChange);
+  var css = document.createElement('style'); css.textContent = '.sbx175{margin:10px 0 0}.sbx175>div{font-weight:bold;margin-bottom:4px}.sb175{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--k-line,currentColor);border-radius:6px;padding:7px 9px;margin-top:5px;cursor:pointer}.sb175 input{width:auto;margin:2px 0 0;flex:none}.sb175 span{min-width:0;overflow-wrap:anywhere}.sb175 b{display:block;font-weight:bold}.fr175{margin-top:14px}.fr175 summary{cursor:pointer}.fr175 .g2{margin-top:8px}.fr175 input[type=checkbox]{width:auto;margin-right:6px}'; document.head.appendChild(css);
+})();
+</script><!--/v175both-->
 </body>
 </html>
