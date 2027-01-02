@@ -2861,13 +2861,14 @@ function getDashboard(token) {   // v61: shared per change for 10 minutes
 /* v168: what the Supervisor and Admin see at a glance. Read only. */
 function glance168_(reg, by, rows) {
   var byNo = {}; reg.forEach(function (r) { byNo[r.PR_No] = r; });
-  var log = [], last = {}, moved = {}, from = String(today_()).slice(0, 10);
-  from = new Date(Date.parse(from) - 7 * 864e5).toISOString().slice(0, 10);
+  var log = [], last = {}, moved = {}, prLog = {}, day = String(today_()).slice(0, 10), t = Date.parse(day);
+  var from = new Date(t - 7 * 864e5).toISOString().slice(0, 10), mon = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
   rows_(TAB.log).forEach(function (e) {
     var x = { at: String(e.At || ''), by: String(e.By || ''), ev: String(e.Event || ''), pr: String(e.PR_No || '') };
     if (x.pr && x.at > (moved[x.pr] || '')) moved[x.pr] = x.at;
     if (!last[x.by] || x.at >= last[x.by].at) last[x.by] = x;
     if (x.at.slice(0, 10) >= from) log.push(x);
+    if (x.pr && x.at.slice(0, 10) >= mon) (prLog[x.pr] = prLog[x.pr] || []).push(x);
   });
   rows.forEach(function (o) {
     var r = byNo[o.no] || {}, m = by[o.no] || {};
@@ -2875,7 +2876,25 @@ function glance168_(reg, by, rows) {
   });
   var staff = rows_(TAB.users).filter(function (u) { return String(u.Active).toLowerCase() !== 'no' && u.Active !== false; })
     .map(function (u) { return { name: String(u.Name || ''), roles: String(u.Roles || '').split(/\s*,\s*/) }; });
-  return { log: log, last: last, staff: staff };
+  var isProc = {}; staff.forEach(function (u) { if (u.roles.indexOf('Processor') >= 0) isProc[u.name] = 1; });
+  /* steps finished since Monday: one per milestone per PR, plus each PR received. Corrections keep Done_At, so they add nothing. */
+  var done = {};
+  reg.forEach(function (r) { if (r.PR_No && String(r.Created_At || '').slice(0, 10) >= mon && r.Created_By) done[r.PR_No + '|received'] = String(r.Created_By); });
+  Object.keys(by).forEach(function (no) {
+    var r = byNo[no]; if (!r) return;
+    var lane = null;
+    Object.keys(by[no]).forEach(function (id) {
+      var m = by[no][id], at = String(m.Done_At || '');
+      if (m.Done !== 'Yes' || at.slice(0, 10) < mon || /^(round|rpv)\d/.test(id)) return;
+      var first = (prLog[no] || []).filter(function (x) { return x.at >= at; }).sort(function (a, b) { return a.at < b.at ? -1 : 1; })[0];
+      var who = String((first && first.by) || m.By || '');
+      if (!lane) { lane = {}; try { msListFor_(r).forEach(function (x) { lane[x.id] = x.lane; }); } catch (e) {} }
+      if (lane[id] !== 'post' && !isProc[who] && r.Processor) who = String(r.Processor);   // the RP only stamped the papers back: the step is the processor's
+      if (who) done[no + '|' + id] = who;
+    });
+  });
+  var count = {}; Object.keys(done).forEach(function (k) { count[done[k]] = (count[done[k]] || 0) + 1; });
+  return { log: log, last: last, staff: staff, done: count };
 }
 function getDashboard_(token) {
   var me168 = auth_(token);
@@ -21758,13 +21777,18 @@ html[data-mode=light] .gl-o{background:#d9a42c}
     return out;
   }
   function people(d, all) {
-    var staff = (d.gl && d.gl.staff) || [], is = function (u, x) { return u.roles.indexOf(x) >= 0; };
-    var P = staff.filter(function (u) { return is(u, 'Processor'); }).map(function (u) { return { id: u.name, name: u.name, role: 'Processor', by: [u.name] }; });
+    var staff = (d.gl && d.gl.staff) || [], done = (d.gl && d.gl.done) || {}, P = [], WORK = ['Processor', 'RP', 'Post-procurement'];
+    var add = function (name, roles) { if (!P.some(function (p) { return p.id === name; })) P.push({ id: name, name: name, role: roles }); };
+    staff.forEach(function (u) { var w = WORK.filter(function (x) { return u.roles.indexOf(x) >= 0; }); if (w.length || done[u.name]) add(u.name, w.join(' · ') || u.roles.join(' · ')); });
+    all.forEach(function (x) { if (x.who.indexOf('role:')) add(x.who, 'Processor'); });
+    /* RP and post-procurement work: with one such person it is theirs; shared by several, it is a queue of its own */
     ['RP', 'Post-procurement'].forEach(function (role) {
-      var n = staff.filter(function (u) { return is(u, role); }).map(function (u) { return u.name; });
-      if (n.length || all.some(function (x) { return x.who === 'role:' + role; })) P.push({ id: 'role:' + role, name: n.join(', ') || 'No one assigned', role: role, by: n });
+      var n = staff.filter(function (u) { return u.roles.indexOf(role) >= 0; }).map(function (u) { return u.name; });
+      var L = all.filter(function (x) { return x.who === 'role:' + role || x.queue === role; });
+      if (!L.length) return;
+      if (n.length === 1) L.forEach(function (x) { x.queue = role; x.who = n[0]; });
+      else P.push({ id: 'role:' + role, name: role + ' queue', role: n.join(', ') || 'No one assigned', queue: true });
     });
-    all.forEach(function (x) { if (x.who.indexOf('role:') && !P.some(function (p) { return p.id === x.who; })) P.push({ id: x.who, name: x.who, role: 'Processor', by: [x.who] }); });
     return P;
   }
   var FIL = { all: ['Ongoing PRs', function () { return 1; }], stuck: ['Stuck', function (x) { return x.idle >= 3; }], out: ['Papers out', function (x) { return x.k === 'o'; }], ev: ['Event within 7 days', function (x) { return !!x.ev; }] };
@@ -21775,13 +21799,12 @@ html[data-mode=light] .gl-o{background:#d9a42c}
     var day = String(at).slice(0, 10), t = String(at).slice(11, 16), h = Number(t.slice(0, 2)), tm = t ? ((h % 12) || 12) + ':' + t.slice(3) + (h < 12 ? ' AM' : ' PM') : '';
     return day === today ? tm : md(day) + (tm ? ', ' + tm : '');
   }
-  var monday = function (today) { var t = new Date(today + 'T00:00:00Z'), w = (t.getUTCDay() + 6) % 7; return new Date(t.getTime() - w * 864e5).toISOString().slice(0, 10); };
   function perRows(d, all, shown) {
-    var log = (d.gl && d.gl.log) || [], last = (d.gl && d.gl.last) || {}, mon = monday(d.today);
+    var last = (d.gl && d.gl.last) || {}, done = (d.gl && d.gl.done) || {};
     return people(d, all).map(function (p) {
-      var m = shown.filter(function (x) { return x.who === p.id; }), l = p.by.map(function (n) { return last[n]; }).filter(Boolean).sort(function (a, b) { return a.at < b.at ? 1 : -1; })[0];
+      var m = shown.filter(function (x) { return x.who === p.id; }), l = p.queue ? null : last[p.name];
       return { p: p, m: m, stuck: m.filter(function (x) { return x.idle >= 3; }).length, old: m.length ? Math.max.apply(null, m.map(function (x) { return x.idle; })) : 0,
-               done: log.filter(function (e) { return p.by.indexOf(e.by) >= 0 && e.at.slice(0, 10) >= mon; }).length, last: l };
+               done: p.queue ? '—' : done[p.name] || 0, last: l };
     }).sort(function (a, b) { return b.stuck - a.stuck || b.old - a.old || b.m.length - a.m.length; });
   }
   function prTable(rows, names) {
@@ -21793,7 +21816,7 @@ html[data-mode=light] .gl-o{background:#d9a42c}
   }
   function model() {
     var d = S.db.data, all = items(d), names = {};
-    people(d, all).forEach(function (p) { names[p.id] = p.id.indexOf('role:') ? p.name : p.role; });
+    people(d, all).forEach(function (p) { names[p.id] = p.name; });
     var shown = all.filter(function (x) { return FIL[st.f][1](x) && (st.stage === null || x.stage === st.stage); });
     return { d: d, all: all, shown: shown, names: names };
   }
@@ -21810,7 +21833,7 @@ html[data-mode=light] .gl-o{background:#d9a42c}
       pane = prTable(m, st.who ? null : M.names);
     } else if (st.tab === 'People') {
       var R = perRows(d, all, shown), max = Math.max.apply(null, [1].concat(R.map(function (r) { return r.m.length; })));
-      pane = '<table><thead><tr><th>Personnel</th><th class="n">PRs</th><th>Load</th><th class="n">Stuck</th><th class="n glhide">Longest idle</th><th class="n glhide">Done this week</th><th class="glhide">Last action</th></tr></thead><tbody>' + R.map(function (r) {
+      pane = '<table><thead><tr><th>Personnel</th><th class="n">PRs</th><th>Load</th><th class="n">Stuck</th><th class="n glhide">Longest idle</th><th class="n glhide">Steps finished this week</th><th class="glhide">Last action</th></tr></thead><tbody>' + R.map(function (r) {
         return '<tr data-gp="' + esc(r.p.id) + '" tabindex="0"><td>' + esc(r.p.name) + '<small>' + r.p.role + '</small></td><td class="n">' + r.m.length + '</td><td><div class="glbar">' + ['c', 'o', 'w'].map(function (k) { var c = r.m.filter(function (x) { return x.k === k; }).length; return c ? '<i class="gl-' + k + '" style="width:' + (c / max * 100) + '%" title="' + c + '"></i>' : ''; }).join('') + '</div></td><td class="n">' + (r.stuck ? '<span class="glr">' + r.stuck + '</span>' : '<span class="glm">0</span>') + '</td><td class="n glhide">' + days(r.old) + '</td><td class="n glhide">' + r.done + '</td><td class="glhide">' + (r.last ? esc(r.last.ev) + '<small>' + esc((r.last.pr ? r.last.pr + ' · ' : '') + when(r.last.at, d.today)) + '</small>' : '<span class="glm">—</span>') + '</td></tr>';
       }).join('') + '</tbody></table>';
     } else if (st.tab === 'Needs attention') pane = prTable(shown.filter(function (x) { return x.idle >= 3 || x.ev; }), M.names);
@@ -21818,7 +21841,7 @@ html[data-mode=light] .gl-o{background:#d9a42c}
       var T = ((d.gl && d.gl.log) || []).filter(function (e) { return e.at.slice(0, 10) === d.today; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; });
       pane = T.length ? '<table><tbody>' + T.map(function (e) { return '<tr' + (e.pr ? ' data-gn="' + esc(e.pr) + '" tabindex="0"' : '') + '><td class="glm">' + when(e.at, d.today) + '</td><td>' + esc(e.by) + '</td><td>' + esc(e.ev) + (e.pr ? ' · ' + esc(e.pr) : '') + '</td></tr>'; }).join('') + '</tbody></table>' : '<div class="dt-empty">Nothing recorded yet today.</div>';
     }
-    h += '<div class="glpane">' + pane + '</div></div><div class="glfoot">Days are working days. Stuck means no movement for 3 days or more. Done this week counts the actions each person recorded.</div>';
+    h += '<div class="glpane">' + pane + '</div></div><div class="glfoot">Days are working days. Stuck means no movement for 3 days or more. Steps finished this week counts each milestone once per PR, for who finished it, and each PR received.</div>';
     var old = body.querySelector('.glpane'), top = old ? old.scrollTop : 0, key = st.tab + st.who + st.stage + st.f;
     body.innerHTML = h;
     if (key === st.key) body.querySelector('.glpane').scrollTop = top;
@@ -21861,7 +21884,7 @@ html[data-mode=light] .gl-o{background:#d9a42c}
       var M = model(), R = perRows(d, M.all, M.all);
       var top = boxes(Object.keys(FIL).map(function (k) { return [FIL[k][0], uniq(M.all.filter(FIL[k][1]))]; })) +
         boxes(STG.map(function (s, i) { return [s, uniq(M.all.filter(function (x) { return x.stage === i; }))]; }).concat([['Completed, this month', doneMonth(d)]]));
-      S1.push({ title: 'Personnel', top: top, head: ['Personnel', 'Role', 'PRs', 'Can do now', 'Papers out', 'Waiting', 'Stuck', 'Longest idle', 'Done this week', 'Last action'], rows: R.map(function (r) {
+      S1.push({ title: 'Personnel', top: top, head: ['Personnel', 'Role', 'PRs', 'Can do now', 'Papers out', 'Waiting', 'Stuck', 'Longest idle', 'Steps finished this week', 'Last action'], rows: R.map(function (r) {
         var c = function (k) { return r.m.filter(function (x) { return x.k === k; }).length; };
         return [esc(r.p.name), r.p.role, r.m.length, c('c'), c('o'), c('w'), r.stuck, r.old, r.done, r.last ? esc(r.last.ev) + ' · ' + when(r.last.at, d.today) : '—']; }) });
       S1.push({ title: 'Needs attention', head: ['PR', 'Particulars', 'Step', 'Where it is', 'Days idle', 'With'], rows: M.all.filter(function (x) { return x.idle >= 3 || x.ev; }).sort(function (a, b) { return b.idle - a.idle; }).map(function (x) {
